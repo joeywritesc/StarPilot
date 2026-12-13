@@ -88,7 +88,7 @@ void set_safety_mode(uint16_t mode, uint16_t param) {
       set_intercept_relay(true, false);
       heartbeat_counter = 0U;
       heartbeat_lost = false;
-      current_board->set_can_mode(CAN_MODE_NORMAL);
+      current_board->set_can_mode(current_safety_config.obd_can_routing ? CAN_MODE_OBD_CAN2 : CAN_MODE_NORMAL);
       can_silent = false;
       break;
   }

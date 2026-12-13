@@ -1,0 +1,133 @@
+CM_ "FlexRay box <-> comma CAN-FD link. Car-agnostic: a FlexRay car's DBC imports this file.";
+CM_ "Forwarded FlexRay frames arrive as 29-bit ID 0x00080000 | source << 17 | frame_id << 6 | cycle (source 0 = vehicle side, 1 = ECU side, 2 = injected copy, 3 = bypass). The car's own FlexRay DBC describes them at address = frame_id; flexray_box.route_forwarded() rewrites them before parsing.";
+CM_ "Comma -> FlexRay box injection: 11-bit std ID N carries the full desired payload for FlexRay frame N, so the car's FlexRay DBC addresses double as TX addresses.";
+
+BO_ 2684350464 FLEXRAY_BOX_HEARTBEAT: 8 XXX
+ SG_ PROTO_MINOR : 0|4@1+ (1,0) [0|15] "" XXX
+ SG_ PROTO_MAJOR : 4|4@1+ (1,0) [0|15] "" XXX
+ SG_ FW_MAJOR : 8|8@1+ (1,0) [0|255] "" XXX
+ SG_ FW_MINOR : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ FW_PATCH : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ HW_ID : 32|8@1+ (1,0) [0|255] "" XXX
+ SG_ RELAY_MITM : 40|1@1+ (1,0) [0|1] "" XXX
+ SG_ INJECTOR_ENABLED : 41|1@1+ (1,0) [0|1] "" XXX
+ SG_ FR_VEHICLE_ACTIVE : 42|1@1+ (1,0) [0|1] "" XXX
+ SG_ FR_ECU_ACTIVE : 43|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNCONFIRMED_IMAGE : 44|1@1+ (1,0) [0|1] "" XXX
+ SG_ BYPASS_LATCHED : 45|1@1+ (1,0) [0|1] "" XXX
+ SG_ FORWARD_ALL : 46|1@1+ (1,0) [0|1] "" XXX
+ SG_ COMMA_ALIVE : 47|1@1+ (1,0) [0|1] "" XXX
+ SG_ HB_COUNTER : 48|4@1+ (1,0) [0|15] "" XXX
+ SG_ DATA_RATE : 52|4@1+ (1,0) [0|15] "" XXX
+ SG_ HB_CRC : 56|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350465 FLEXRAY_BOX_STATUS: 64 XXX
+ SG_ PAGE : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_PROTO_VERSION : 8|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_MAJOR : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_MINOR : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_PATCH : 32|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_HW_ID : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_GIT_HASH : 48|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RESET_REASON : 80|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_IN_MITM : 112|8@1+ (1,0) [0|1] "" XXX
+ SG_ P0_BYPASS_REASON : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_SELF_CHECK_FAIL : 128|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_BOOT_PARTITION : 136|8@1- (1,0) [-128|127] "" XXX
+ SG_ P0_FLAGS : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_DATA_RATE : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FORWARD_MODE : 160|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_SUBSCRIPTION_COUNT : 168|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_TEC : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_REC : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_ERROR_FLAGS : 192|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_LEC_DLEC : 200|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_UPTIME : 208|32@1+ (1,0) [0|4294967295] "s" XXX
+ SG_ P0_BUS_OFF_COUNT : 240|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_SPI_ERRORS : 272|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_FORWARDED : 304|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_FORWARD_DROPS : 336|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RX_LOST : 368|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RATE_FALLBACKS : 400|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_COMMANDS : 432|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_CAN_RX_COUNT : 464|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_LOG_LEVEL : 496|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350466 FLEXRAY_BOX_LOG: 64 XXX
+ SG_ LOG_SEQ : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ LOG_BYTES_LOST : 8|1@1+ (1,0) [0|1] "" XXX
+
+BO_ 2684350467 FLEXRAY_BOX_INVENTORY: 64 XXX
+ SG_ INV_SOURCE : 0|8@1+ (1,0) [0|3] "" XXX
+ SG_ INV_LAST_PAGE : 8|1@1+ (1,0) [0|1] "" XXX
+ SG_ INV_TABLE_FULL : 9|1@1+ (1,0) [0|1] "" XXX
+ SG_ INV_COUNT : 16|8@1+ (1,0) [0|3] "" XXX
+ SG_ E0_FRAME_ID : 24|16@1+ (1,0) [0|2047] "" XXX
+ SG_ E0_LEN_WORDS : 40|8@1+ (1,0) [0|127] "" XXX
+ SG_ E0_LEN_CHANGED : 48|1@1+ (1,0) [0|1] "" XXX
+ SG_ E0_DATA_CYCLES : 56|64@1+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ E0_NULL_CYCLES : 120|64@1+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ E1_FRAME_ID : 184|16@1+ (1,0) [0|2047] "" XXX
+ SG_ E1_LEN_WORDS : 200|8@1+ (1,0) [0|127] "" XXX
+ SG_ E1_LEN_CHANGED : 208|1@1+ (1,0) [0|1] "" XXX
+ SG_ E1_DATA_CYCLES : 216|64@1+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ E1_NULL_CYCLES : 280|64@1+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ E2_FRAME_ID : 344|16@1+ (1,0) [0|2047] "" XXX
+ SG_ E2_LEN_WORDS : 360|8@1+ (1,0) [0|127] "" XXX
+ SG_ E2_LEN_CHANGED : 368|1@1+ (1,0) [0|1] "" XXX
+ SG_ E2_DATA_CYCLES : 376|64@1+ (1,0) [0|18446744073709551615] "" XXX
+ SG_ E2_NULL_CYCLES : 440|64@1+ (1,0) [0|18446744073709551615] "" XXX
+
+BO_ 2684350480 FLEXRAY_BOX_CMD: 64 XXX
+ SG_ CMD_PROTO_VERSION : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ CMD : 8|8@1+ (1,0) [0|255] "" XXX
+ SG_ CMD_SEQ : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ CMD_ARG_LEN : 24|8@1+ (1,0) [0|60] "" XXX
+ SG_ CMD_ARG_0 : 32|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350481 FLEXRAY_BOX_CMD_ACK: 8 XXX
+ SG_ ACK_CMD : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ ACK_SEQ : 8|8@1+ (1,0) [0|255] "" XXX
+ SG_ ACK_STATUS : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ ACK_REPLY_0 : 24|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350482 FLEXRAY_BOX_HOST_HEARTBEAT: 12 XXX
+ SG_ HOST_COUNTER : 0|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350496 FLEXRAY_BOX_OTA_CTRL: 64 XXX
+ SG_ OTA_OP : 0|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 2684350497 FLEXRAY_BOX_OTA_DATA: 64 XXX
+ SG_ OTA_OFFSET : 0|32@1+ (1,0) [0|4294967295] "" XXX
+
+BO_ 2684350498 FLEXRAY_BOX_OTA_ACK: 64 XXX
+ SG_ OTA_ACK_KIND : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ OTA_ACK_STATUS : 8|8@1+ (1,0) [0|255] "" XXX
+
+CM_ BO_ 2684350464 "10 Hz until the FlexRay box has heard the comma, then 1 Hz. A valid HB_CRC (CRC-8/SAE-J1850: poly 0x1D, init 0xFF, xorout 0xFF over bytes 0-6) on bus 1 means a FlexRay box is present.";
+CM_ SG_ 2684350464 FR_VEHICLE_ACTIVE "FlexRay activity on the vehicle-side receiver (FR2, J4).";
+CM_ SG_ 2684350464 FR_ECU_ACTIVE "FlexRay activity on the ECU-side receiver (FR1, J3).";
+CM_ SG_ 2684350464 BYPASS_LATCHED "Relay latched in bypass, waiting for ENTER_MITM.";
+CM_ SG_ 2684350464 COMMA_ALIVE "The FlexRay box heard a frame from the comma within the last second.";
+CM_ SG_ 2684350464 HB_COUNTER "Rolling counter; a jump other than +1 means the FlexRay box rebooted.";
+CM_ BO_ 2684350465 "Reply to CMD GET_STATUS, sent before its ACK. P0_* fields are page 0; page 1 (FlexRay and injection-channel counters) is documented in canfd_protocol.md.";
+CM_ SG_ 2684350465 P0_FLAGS "b0 TBYB pending, b1 last OTA rolled back, b2 OTA session, b3 FR1 ERRN ok, b4 FR2 ERRN ok, b5 TCAN ok, b6 injector, b7 comma alive.";
+CM_ SG_ 2684350465 P0_ERROR_FLAGS "b0 error passive, b1 bus-off, b2 auto-retransmit, b3 forwarding paused.";
+CM_ BO_ 2684350466 "Development only. [seq][flags][UTF-8 text][0x00]; up to 61 text bytes per frame.";
+CM_ BO_ 2684350467 "Reply to CMD GET_INVENTORY (up to 8 frames, sent before its ACK). Frame IDs the FlexRay box received on one side, null frames included; INV_COUNT entries are valid. ACK reply: [u16 next_start_id (0 = done)][u16 total_ids].";
+CM_ SG_ 2684350467 INV_SOURCE "0 vehicle side (FR2), 1 ECU side (FR1), 3 bypass (bus bridged, side unknown).";
+CM_ SG_ 2684350467 E0_DATA_CYCLES "Bit n set: a data (non-null) frame was seen in FlexRay cycle n.";
+CM_ SG_ 2684350467 E0_NULL_CYCLES "Bit n set: a null frame was seen in FlexRay cycle n.";
+CM_ BO_ 2684350480 "[proto_ver][cmd][seq][arg_len][args...]. Arg bytes continue to byte 63 (60 max); only the first is listed.";
+CM_ BO_ 2684350481 "[cmd][seq][status][reply...]";
+CM_ BO_ 2684350482 "Comma liveness, about every 100 ms. Injection is only allowed while it is fresh (300 ms). Content is free; 12 bytes so it can be sent as CAN-FD with BRS.";
+CM_ BO_ 2684350496 "Not allowed by any safety mode while driving.";
+CM_ BO_ 2684350497 "[u32 offset][data]";
+CM_ BO_ 2684350498 "[kind][status]...";
+VAL_ 2684350464 DATA_RATE 0 "2M" 1 "5M";
+VAL_ 2684350465 P0_BYPASS_REASON 0 "NONE" 1 "BOOTING" 2 "NON_POWER_ON_RESET" 3 "SELF_CHECK_FAILED" 4 "FR1_ERRN_FAULT" 5 "FR2_ERRN_FAULT" 6 "CORE1_STALL" 7 "COMMANDED" 8 "OTA" 9 "SIDE_SILENT_FAULT";
+VAL_ 2684350467 INV_SOURCE 0 "VEHICLE" 1 "ECU" 3 "BYPASS";
+VAL_ 2684350465 P0_FORWARD_MODE 0 "NONE" 1 "ALL" 2 "LIST";
+VAL_ 2684350480 CMD 1 "GET_STATUS" 2 "INJECTOR_ENABLE" 3 "CHANNEL_CONFIGURE" 4 "CHANNEL_UNCONFIGURE" 5 "SUBSCRIBE" 6 "ENTER_MITM" 7 "ENTER_BYPASS" 8 "SET_DATA_RATE" 9 "REBOOT" 10 "SET_LOG" 11 "GET_INVENTORY";
+VAL_ 2684350481 ACK_STATUS 0 "OK" 1 "BAD_VERSION" 2 "BAD_LENGTH" 3 "UNKNOWN_CMD" 4 "BAD_ARG" 5 "REFUSED" 6 "BUSY" 7 "NO_SPACE";
+VAL_ 2684350496 OTA_OP 1 "BEGIN" 2 "COMMIT" 3 "ABORT";

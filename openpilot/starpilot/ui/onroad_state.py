@@ -144,12 +144,16 @@ def is_personality_notice(alert: OnroadAlert) -> bool:
           not alert.critical and not alert.user_prompt and alert.visual_alert == 0)
 
 
+DEFAULT_BLINK_INTERVAL_MS = 500
+
+
 @dataclass(frozen=True)
 class BorderSignals:
   left_blinker: bool
   right_blinker: bool
   left_blindspot: bool
   right_blindspot: bool
+  blink_interval_ms: int = DEFAULT_BLINK_INTERVAL_MS
 
 
 @dataclass(frozen=True)

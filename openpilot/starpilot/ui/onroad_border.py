@@ -22,7 +22,7 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
     return None, None
   appearance = state.appearance
   blindspot_present = appearance.show_blindspot_border and (signals.left_blindspot or signals.right_blindspot)
-  interval_ms = 250 if blindspot_present else 500
+  interval_ms = 250 if blindspot_present else signals.blink_interval_ms
   blinker_on = (int(time_s * 1000) % (interval_ms * 2)) < interval_ms
 
   def color(blindspot: bool, blinker: bool) -> rl.Color | None:

@@ -4,6 +4,7 @@
 #include "selfdrive/pandad/pandad.h"
 #include "selfdrive/pandad/aol_protocol.h"
 #include "selfdrive/pandad/aol_wire.h"
+#include "selfdrive/pandad/flexray_box_rate.h"
 #include "openpilot/starpilot/car/honda/aol_policy.h"
 #include "openpilot/starpilot/car/mazda/aol_policy.h"
 #include "openpilot/starpilot/car/rivian/aol_policy.h"
@@ -40,6 +41,14 @@
 #define SATURATE_IL 1000
 
 ExitHandler do_exit;
+
+flexray_box::RateFollower flexray_box_rate;
+
+void apply_flexray_box_rate(Panda *panda, uint16_t kbps) {
+  flexray_box_rate.applied(kbps);
+  panda->set_data_speed_kbps(flexray_box::kBus, kbps);
+  LOGW("FlexRay box: bus %ld data rate -> %u kbps", flexray_box::kBus, kbps);
+}
 
 // One atomic pair keeps voltage/current from the same hwmon sample together.
 std::atomic<uint64_t> hwmon_power{0};
@@ -111,6 +120,10 @@ void can_send_thread(std::vector<Panda *> pandas, bool fake_send) {
 
     // Don't send if older than 1 second
     if ((nanos_since_boot() - event.getLogMonoTime() < 1e9) && !fake_send) {
+      for (const auto &frame : event.getSendcan()) {
+        const auto dat = frame.getDat();
+        flexray_box_rate.on_send(frame.getAddress(), dat.begin(), dat.size(), frame.getSrc());
+      }
       for (const auto& panda : pandas) {
         LOGT("sending sendcan to panda: %s", (panda->hw_serial()).c_str());
         panda->can_send(event.getSendcan());
@@ -130,6 +143,17 @@ void can_recv(std::vector<Panda *> &pandas, PubMaster *pm) {
     raw_can_data.clear();
     for (const auto& panda : pandas) {
       comms_healthy &= panda->can_receive(raw_can_data);
+    }
+
+    if (!pandas.empty()) {
+      const uint64_t now = nanos_since_boot();
+      auto apply = [&](uint16_t kbps) { apply_flexray_box_rate(pandas[0], kbps); };
+      for (const auto &f : raw_can_data) {
+        const uint16_t kbps = flexray_box_rate.on_recv(f.address, reinterpret_cast<const uint8_t *>(f.dat.data()),
+                                                       f.dat.size(), f.src, now);
+        if (kbps != 0U) apply(kbps);
+      }
+      if (const uint16_t kbps = flexray_box_rate.poll(now); kbps != 0U) apply(kbps);
     }
 
     MessageBuilder msg;
@@ -267,6 +291,11 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
 
     if (!panda->comms_healthy()) {
       evt.setValid(false);
+    }
+
+    if (i == 0) {
+      const uint16_t kbps = flexray_box_rate.on_canfd_state(can_health[flexray_box::kBus].canfd_enabled, nanos_since_boot());
+      if (kbps != 0U) apply_flexray_box_rate(panda, kbps);
     }
 
     auto ps = pss[i];

@@ -4,8 +4,12 @@
 #include "opendbc/safety/modes/volvo_cma.h"
 #include "opendbc/safety/modes/volvo_eucd.h"
 
-// safetyParam: 0 = CMA/SPA (XC40 Recharge, S60 Recharge, Polestar 2), 2 = C1 (V40), 8 = EUCD (V60).
-// safety.h admits only these three values for SAFETY_VOLVO.
+// safetyParam:
+//    0 = CMA/SPA (XC40 Recharge, S60 Recharge, Polestar 2)
+//    2 = C1 (V40)
+//    8 = EUCD (V60)
+//    16 = CMA/SPA with the FlexRay box on bus 1
+// safety.h admits only these four values for SAFETY_VOLVO
 #define VOLVO_FLAG_C1 2U
 #define VOLVO_FLAG_EUCD 8U
 
@@ -51,6 +55,10 @@ static bool volvo_dispatch_tx(const CANPacket_t *msg) {
 static void volvo_dispatch_optional_rx(const CANPacket_t *msg) {
   if (volvo_dispatch_eucd) {
     volvo_eucd_optional_rx(msg);
+  } else if (!volvo_dispatch_c1) {
+    volvo_cma_optional_rx(msg);
+  } else {
+    // C1 has no optional ingress
   }
 }
 

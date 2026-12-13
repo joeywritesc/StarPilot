@@ -2,6 +2,7 @@
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/volvo_cma_integrity.h"
+#include "opendbc/safety/modes/flexray_box.h"
 
 // Volvo SPA CAN message addresses
 #define VOLVO_LCA_STEER           0x58U   // TX from VCU1 to PSCM, LCA steering command (0x58)
@@ -40,6 +41,20 @@
 #define VOLVO_MAIN_BUS    0U  // Bus.main - VCU1 car side
 #define VOLVO_PT_BUS      1U  // Bus.pt - VCU1 ECM side (where ECM is)
 #define VOLVO_PARTY_BUS   2U  // Bus.party - VCU PSCM/BCM2 side (BCM2, SAS, EGSM, PSCM, where LCA is sent to)
+
+// FlexRay box
+#define VOLVO_FLAG_FLEXRAY_BOX 16U
+#define VOLVO_FR_ASDM_MUX      0x0AU
+#define VOLVO_FR_VCU_STATUS    14U
+#define VOLVO_FR_VCU_STATUS_LEN 32U
+#define VOLVO_FLEXRAY_BOX_TX_CNT 3   // host heartbeat, CMD, ASDM_MUX: last in VOLVO_TX_MSGS
+#define VOLVO_FRONT_1_RX_CNT 2      // ECM_1, BUS1_CRUISE_CONTROL: last in volvo_rx_checks_spa
+#define VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US 250000U // 250 ms; 10 missed frames
+#define VOLVO_ASDM_ACCEL_MIN (-448)  // -3.5 m/s^2 (1/128 m/s^2 per bit)
+#define VOLVO_ASDM_ACCEL_MAX 256     // +2.0 m/s^2 (1/128 m/s^2 per bit)
+static bool volvo_flexray_box = false;
+static bool volvo_flexray_box_cruise_seen = false;
+static uint32_t volvo_flexray_box_cruise_ts = 0U;
 
 typedef struct {
   uint32_t addr;
@@ -105,6 +120,11 @@ static int volvo_lca_5_angle(const CANPacket_t *msg) {
   return to_signed(volvo_be_15(msg, 6U), 15);
 }
 
+static bool volvo_flexray_box_cruise_fresh(void) {
+  return flexray_box_alive() && volvo_flexray_box_cruise_seen &&
+         (safety_get_ts_elapsed(microsecond_timer_get(), volvo_flexray_box_cruise_ts) <= VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US);
+}
+
 static void volvo_cma_rx_hook(const CANPacket_t *msg) {
   // Main bus (bus 0) messages
   if (msg->bus == VOLVO_MAIN_BUS) {
@@ -127,10 +147,14 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
       float speed = (float)speed_raw * VOLVO_SPEED_TO_MS;
       vehicle_moving = speed > 0.1;
       UPDATE_VEHICLE_SPEED(speed);
+      // SPEED is RxChecked at 50 Hz, so this bounds how long a silent FlexRay box keeps controls.
+      if (volvo_flexray_box && !volvo_flexray_box_cruise_fresh()) {
+        pcm_cruise_check(false);
+      }
     }
   }
 
-  // PT bus (bus 1) messages
+  // PT bus (bus 1) messages; with the FlexRay box, bus 1 is handled in volvo_cma_optional_rx
   if (msg->bus == VOLVO_PT_BUS) {
     if (msg->addr == VOLVO_SPA_ECM_1) {
       // SG_ ACCELERATOR_PEDAL_POS : 6|15@0+ (0.00390625,0) [0|32767] "%"
@@ -163,6 +187,21 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
       update_sample(&torque_driver, driver_input);
     }
 
+  }
+}
+
+// Frames outside the RX checks. The FlexRay box's heartbeat (1 Hz) and its forwarded FlexRay frames (one CAN ID per
+// cycle) are too slow per ID for an RxCheck, so their freshness is enforced from SPEED in volvo_cma_rx_hook.
+static void volvo_cma_optional_rx(const CANPacket_t *msg) {
+  if (volvo_flexray_box && (msg->bus == VOLVO_PT_BUS)) {
+    flexray_box_rx(msg);
+    if (flexray_box_genuine_frame(msg, VOLVO_FR_VCU_STATUS, VOLVO_FR_VCU_STATUS_LEN)) {
+      // todo tgf 12/10/26: no FlexRay accelerator pedal found yet, so gas_pressed stays false in this mode
+      volvo_flexray_box_cruise_seen = true;
+      volvo_flexray_box_cruise_ts = microsecond_timer_get();
+      // CRUISE_ENABLED: payload byte 2 bit 7
+      pcm_cruise_check((((msg->data[2] >> 7) & 1U) != 0U) && flexray_box_alive());
+    }
   }
 }
 
@@ -218,6 +257,18 @@ static bool volvo_cma_tx_hook(const CANPacket_t *msg) {
     const int measured_min = SAFETY_CLAMP(angle_meas.min - VOLVO_RELAY_ANGLE_TOLERANCE,
                                           -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
     tx &= !safety_max_limit_check(relayed_angle, measured_max, measured_min);
+  }
+
+  // FlexRay box (only in the FlexRay box-mode TX allowlist, pinned to bus 1)
+  if (msg->addr == FLEXRAY_BOX_CMD) {
+    tx &= flexray_box_cmd_allowed(msg);
+  }
+  if (msg->addr == VOLVO_FR_ASDM_MUX) {
+    // ASDM_ACCEL_DECEL_REQUEST: byte 8 and the top 2 bits of byte 9, signed
+    const uint32_t accel_raw = ((uint32_t)msg->data[8] << 2U) | ((uint32_t)msg->data[9] >> 6U);
+    const int accel = to_signed((int)accel_raw, 10);
+    tx &= controls_allowed && volvo_flexray_box_cruise_fresh();
+    tx &= (accel >= VOLVO_ASDM_ACCEL_MIN) && (accel <= VOLVO_ASDM_ACCEL_MAX);
   }
 
   // NOTE: the wrong-bus rejections below are unreachable defense-in-depth:
@@ -316,7 +367,10 @@ static bool volvo_cma_fwd_hook(int bus_num, int addr) {
 }
 
 static safety_config volvo_cma_init(uint16_t param) {
-  (void)param;
+  flexray_box_reset();
+  volvo_flexray_box_cruise_seen = false;
+  volvo_flexray_box_cruise_ts = 0U;
+  volvo_flexray_box = param == VOLVO_FLAG_FLEXRAY_BOX;
   for (uint8_t i = 0U; i < VOLVO_REPLACED_MSG_CNT; i++) {
     volvo_replaced_tx_seen[i] = false;
     volvo_replaced_tx_ts[i] = 0U;
@@ -336,6 +390,10 @@ static safety_config volvo_cma_init(uint16_t param) {
     {VOLVO_LCA_4, VOLVO_PARTY_BUS, 8, .check_relay = true, .disable_static_blocking = true},  // LCA_4 message sent to party bus (spoof LCA_ENABLE for PA state)
     {VOLVO_LCA_5, VOLVO_PARTY_BUS, 8, .check_relay = true, .disable_static_blocking = true},  // LCA_5 message sent to party bus (wheel speeds + LCA signals)
     {VOLVO_PSCM_RELATED, VOLVO_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true},  // PSCM_RELATED message sent to party bus
+    // FlexRay box link on bus 1 (no relay on that bus); the last VOLVO_FLEXRAY_BOX_TX_CNT entries, FlexRay box mode only
+    {FLEXRAY_BOX_HOST_HEARTBEAT, VOLVO_PT_BUS, FLEXRAY_BOX_HOST_HB_LEN, .check_relay = false},  // FlexRay box liveness for injection
+    {FLEXRAY_BOX_CMD, VOLVO_PT_BUS, FLEXRAY_BOX_CMD_LEN, .check_relay = false},  // FlexRay box commands, opcode-limited in the TX hook
+    {VOLVO_FR_ASDM_MUX, VOLVO_PT_BUS, 32, .check_relay = false},  // ASDM_MUX injection payload, accel bounded in the TX hook
   };
 
   static RxCheck volvo_rx_checks_spa[] = {
@@ -348,10 +406,7 @@ static safety_config volvo_cma_init(uint16_t param) {
     {.msg = {{VOLVO_SAS, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_PSCM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_DRIVER_INPUT, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    {.msg = {{VOLVO_SPA_ECM_1, VOLVO_PT_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_STEER, VOLVO_MAIN_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
-    // true rate is 5Hz, but safety_tick invalidates checks declared <10Hz; lagging floor is 1s either way
-    {.msg = {{VOLVO_SPA_BUS1_CRUISE_CONTROL, VOLVO_PT_BUS, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_3, VOLVO_MAIN_BUS, 8, 67U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_LCA_5, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{VOLVO_SPEED, VOLVO_MAIN_BUS, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -359,13 +414,27 @@ static safety_config volvo_cma_init(uint16_t param) {
     {.msg = {{VOLVO_EGSM, VOLVO_PARTY_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     // PSCM_RELATED: both checksums and the rack status (quality) are validated.
     {.msg = {{VOLVO_PSCM_RELATED, VOLVO_PARTY_BUS, 8, 100U, .ignore_counter = true}, { 0 }, { 0 }}},
+    // front_1 on bus 1; the last VOLVO_FRONT_1_RX_CNT entries, not checked in FlexRay box mode
+    {.msg = {{VOLVO_SPA_ECM_1, VOLVO_PT_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    // true rate is 5Hz, but safety_tick invalidates checks declared <10Hz; lagging floor is 1s either way
+    {.msg = {{VOLVO_SPA_BUS1_CRUISE_CONTROL, VOLVO_PT_BUS, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
-  return BUILD_SAFETY_CFG(volvo_rx_checks_spa, VOLVO_TX_MSGS);
+
+  safety_config ret = BUILD_SAFETY_CFG(volvo_rx_checks_spa, VOLVO_TX_MSGS);
+  if (volvo_flexray_box) {
+    // FlexRay box mode: no front_1 on bus 1; the box's link is on the CAN3 (OBD) pins, so bus 1 flips CAN1 and CAN3
+    ret.rx_checks_len -= VOLVO_FRONT_1_RX_CNT;
+    ret.obd_can_routing = true;
+  } else {
+    ret.tx_msgs_len -= VOLVO_FLEXRAY_BOX_TX_CNT;
+  }
+  return ret;
 }
 
 const safety_hooks volvo_cma_hooks = {
   .init = volvo_cma_init,
   .rx = volvo_cma_rx_hook,
+  .optional_rx = volvo_cma_optional_rx,
   .tx = volvo_cma_tx_hook,
   .fwd = volvo_cma_fwd_hook,
   .get_checksum = volvo_cma_get_checksum,

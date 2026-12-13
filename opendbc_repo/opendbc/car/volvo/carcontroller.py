@@ -4,11 +4,13 @@ import numpy as np
 
 from opendbc.can.packer import CANPacker
 from opendbc.car import Bus, DT_CTRL
+from opendbc.car.flexray_box import FlexRayBoxSession
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_steer_angle_limits
 from opendbc.car.volvo.helpers import LcaAuthorityEnvelope
-from opendbc.car.volvo.values import CAR, CarControllerParams, VolvoC1PlatformConfig
-from opendbc.car.volvo.volvocan import (create_c1_cancel, create_c1_pscm_message, create_c1_steering_control, create_lca_message,
+from opendbc.car.volvo.values import CAR, FLEXRAY_BOX_BUS, FLEXRAY_BOX_CONFIG, CarControllerParams, VolvoC1PlatformConfig, VolvoFlags
+from opendbc.car.volvo.volvocan import (create_asdm_mux_message, create_c1_cancel, create_c1_pscm_message, create_c1_steering_control,
+                                        create_lca_message,
                                         create_pscm_message, create_lca_3_message, create_lca_2_message, create_lca_4_message,
                                         create_lca_5_message, create_pscm_related_message)
 
@@ -24,6 +26,11 @@ class CarController(CarControllerBase):
     self.lca_5_angle_last = 0.0
     self.lca_auth = LcaAuthorityEnvelope()
     self.angle_error = CarControllerParams.ANGLE_ERROR_OVERRIDE
+    self.flexray_box = bool(CP.flags & VolvoFlags.FLEXRAY_BOX)
+    self.flexray_inject_dev = bool(CP.flags & VolvoFlags.FLEXRAY_INJECT_DEV)
+    if self.flexray_box:
+      self.flexray_box_session = FlexRayBoxSession(FLEXRAY_BOX_CONFIG)
+      self.flexray_packer = CANPacker(dbc_names[Bus.adas])
 
   def _finish_update(self, actuators, can_sends):
     new_actuators = actuators.as_builder()
@@ -36,9 +43,22 @@ class CarController(CarControllerBase):
       return self._update_c1(CC, CS)
     return self._update_spa(CC, CS)
 
+  def _flexray_box_sends(self, CC, CS):
+    if not self.flexray_box:
+      return []
+    sends = self.flexray_box_session.update(self.frame, CS.flexray_box_monitor, self.flexray_inject_dev)
+    if (self.flexray_inject_dev and CC.enabled and CS.flexray_box_monitor.present and CS.msg_asdm_mux and
+        self.frame % CarControllerParams.ASDM_STEP == 0):
+      # todo tgf 12/10/26: openpilotLongitudinalControl is off on this branch, so this copies the genuine request through
+      accel = CC.actuators.accel if CC.longActive else CS.msg_asdm_mux['ASDM_ACCEL_DECEL_REQUEST']
+      accel = float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
+      sends.append(create_asdm_mux_message(self.flexray_packer, CS.msg_asdm_mux, accel, FLEXRAY_BOX_BUS))
+    return sends
+
   def _update_spa(self, CC, CS):
     actuators = CC.actuators
     CS.lat_commanding = bool(CC.latActive)  # rack acceptance check on the next CarState update
+    flexray_box_sends = self._flexray_box_sends(CC, CS)
 
     if not CC.latActive:
       self.apply_angle_last = apply_std_steer_angle_limits(
@@ -48,7 +68,7 @@ class CarController(CarControllerBase):
       self.lca_5_angle_last = CS.out.steeringAngleDeg
       self.lca_auth.reset()
       self.angle_error = CarControllerParams.ANGLE_ERROR_OVERRIDE
-      return self._finish_update(actuators, [])
+      return self._finish_update(actuators, flexray_box_sends)
 
     # Torque-authority envelope for driver override
     authority_pos, authority_neg = self.lca_auth.update(CS.out.steeringTorque)
@@ -72,7 +92,7 @@ class CarController(CarControllerBase):
     self.apply_angle_last = apply_angle
 
     frames = CS.stock_frames
-    can_sends = []
+    can_sends = flexray_box_sends
     # LCA (0x58, 100 Hz), PSCM (0x16) and PSCM_RELATED (0x17) relayed party -> main (100 Hz)
     can_sends += [create_lca_message(self.packer, msg, authority_pos, authority_neg) for msg in frames['LCA']]
     can_sends += [create_pscm_message(self.packer, msg) for msg in frames['PSCM']]

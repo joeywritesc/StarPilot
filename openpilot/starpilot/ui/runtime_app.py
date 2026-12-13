@@ -76,7 +76,7 @@ from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, curr
 from openpilot.starpilot.ui.runtime_software import deliver_software
 from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
-from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadRequest, OnroadState, SlcUiRequest, is_personality_notice
+from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadRequest, OnroadState, SlcUiRequest, is_personality_notice
 from openpilot.starpilot.ui.onroad_favorites import OnroadFavorites
 from openpilot.starpilot.ui.onroad_dm import DriverMonitorLayer
 from openpilot.starpilot.favorites.owner import FavoritesOwner
@@ -153,9 +153,9 @@ def visual_border_state(state: OnroadState, signals: Signals) -> OnroadState:
   border = state.border_signals
   if border is None or not (signals.vasm_left or signals.vasm_right):
     return state
-  return replace(state, border_signals=BorderSignals(
-    border.left_blinker, border.right_blinker,
-    border.left_blindspot or signals.vasm_left, border.right_blindspot or signals.vasm_right))
+  return replace(state, border_signals=replace(
+    border, left_blindspot=border.left_blindspot or signals.vasm_left,
+    right_blindspot=border.right_blindspot or signals.vasm_right))
 
 
 class StarShellSession(TeslaSpeedActions):

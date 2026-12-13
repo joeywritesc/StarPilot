@@ -1,15 +1,17 @@
 from opendbc.car import Bus, ButtonType, create_button_events, structs
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.flexray_box import FlexRayBoxMonitor
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.volvo.helpers import RackAcceptanceMonitor, pscm_status_supported
-from opendbc.car.volvo.values import CAR, DBC, VolvoC1PlatformConfig
+from opendbc.car.volvo.values import CAR, DBC, FLEXRAY_BOX_BUS, VolvoC1PlatformConfig, VolvoFlags
 
 GearShifter = structs.CarState.GearShifter
 TransmissionType = structs.CarParams.TransmissionType
 
 SPEED_TO_MS = 0.003977 # Must match VOLVO_SPEED_TO_MS in opendbc/safety/modes/volvo_cma.h
 STEERING_PRESSED_THRESHOLD = 2
+FLEXRAY_FRAME_MAX_AGE = 25  # 250 ms without a forwarded FlexRay frame, matching VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US
 RELAYED_MAIN = ('LCA', 'LCA_2', 'LCA_3', 'LCA_4', 'LCA_5')
 RELAYED_PARTY = ('PSCM', 'PSCM_RELATED')
 
@@ -25,6 +27,11 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.is_c1 = isinstance(CAR(CP.carFingerprint).config, VolvoC1PlatformConfig)
+    self.flexray_box = bool(CP.flags & VolvoFlags.FLEXRAY_BOX)
+    if self.flexray_box:
+      self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
+    self.msg_asdm_mux = {}
+    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS", "ASDM_MUX", "SWM"), FLEXRAY_FRAME_MAX_AGE)
     self.gas_pressed_prev = False
     self.dispatch_lca_2_msg = False
     self.msg_pscm = {}
@@ -56,16 +63,27 @@ class CarState(CarStateBase):
       return self._update_c1(can_parsers)
     return self._update_spa(can_parsers)
 
+  def _update_flexray_frame_ages(self, cp_adas: CANParser) -> dict[str, bool]:
+    """Forwarded FlexRay frames have no RX check (CANParser frequency nan): track 100 Hz updates since each last arrived."""
+    fresh = {}
+    for name, age in self.flexray_frame_age.items():
+      received = bool(cp_adas.vl_all[name][next(iter(cp_adas.vl[name]))])
+      self.flexray_frame_age[name] = age = 0 if received else min(age + 1, FLEXRAY_FRAME_MAX_AGE)
+      fresh[name] = age < FLEXRAY_FRAME_MAX_AGE
+    return fresh
+
   def _update_spa(self, can_parsers):
     cp_main = can_parsers[Bus.main]
-    cp_pt = can_parsers[Bus.pt]
     cp_party = can_parsers[Bus.party]
 
     ret = structs.CarState()
     ret.vEgoRaw = cp_main.vl["SPEED"]["SPEED"] * SPEED_TO_MS
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
     ret.standstill = ret.vEgoRaw <= 0.1 # 0.1 m/s
-    ret.gasPressed = cp_pt.vl["ECM_1"]["ACCELERATOR_PEDAL_POS"] > 1.0  # percent
+    if self.flexray_box:
+      ret.gasPressed = False  # todo tgf 12/10/26: find the accelerator pedal on FlexRay (ECM_1 is not on bus 1 with the FlexRay box)
+    else:
+      ret.gasPressed = can_parsers[Bus.pt].vl["ECM_1"]["ACCELERATOR_PEDAL_POS"] > 1.0  # percent
     ret.brakePressed = cp_main.vl["LCA_2"]["BRAKE_PEDAL_PRESSED_B"] == 1
     ret.parkingBrake = False # TODO: add parking brake
     ret.espActive = cp_main.vl["LCA_2"]["ESC_ACTUATING"] == 1 and cp_main.vl["LCA_2"]["ESC_ELIGIBLE"] == 1
@@ -77,7 +95,18 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = rack_refusing or not pscm_status_supported(self.msg_pscm_related, self.pscm_related_raw)
     self.eps_active = True  # Assume EPS is active for now
 
-    cruise_raw = cp_pt.vl["BUS1_CRUISE_CONTROL"]["CRUISE_CONTROL_SPA_ENABLED"] == 1 # inverted (0 = cruise on, 1 = cruise off)
+    if self.flexray_box:
+      cp_adas = can_parsers[Bus.adas]
+      fresh = self._update_flexray_frame_ages(cp_adas)
+      present = self.flexray_box_monitor.present
+      cruise_raw = present and fresh["VCU_STATUS"] and cp_adas.vl["VCU_STATUS"]["CRUISE_ENABLED"] == 1
+      # todo tgf 12/10/26: copy-forward source for dev injection
+      self.msg_asdm_mux = dict(cp_adas.vl["ASDM_MUX"]) if fresh["ASDM_MUX"] else {}
+      blinkers_valid = present and fresh["SWM"]
+      ret.leftBlinker = blinkers_valid and cp_adas.vl["SWM"]["LEFT_SIGNAL_ACTIVE"] == 1
+      ret.rightBlinker = blinkers_valid and cp_adas.vl["SWM"]["RIGHT_SIGNAL_ACTIVE"] == 1
+    else:
+      cruise_raw = can_parsers[Bus.pt].vl["BUS1_CRUISE_CONTROL"]["CRUISE_CONTROL_SPA_ENABLED"] == 1 # inverted (0 = cruise on, 1 = cruise off)
     ret.cruiseState.enabled = cruise_raw
 
     ret.cruiseState.available = True  # TODO: Determine actual availability
@@ -98,9 +127,6 @@ class CarState(CarStateBase):
       ret.gearShifter = GearShifter.drive
     elif gearPosition == 4: # B mode
       ret.gearShifter = GearShifter.drive
-
-    ret.leftBlinker = False # TODO FlexRay
-    ret.rightBlinker = False # TODO FlexRay
 
     ret.doorOpen = False # TODO: add door open
     ret.seatbeltUnlatched = False # TODO: add seatbelt unlatched
@@ -195,15 +221,21 @@ class CarState(CarStateBase):
         ], 2),
       }
 
-    return {
+    parsers = {
       Bus.main: CANParser(DBC[CP.carFingerprint][Bus.main], [
         ("SPEED", 50), ("GEAR_POSITION", 40), ("LCA", 100), ("LCA_2", 50),
         ("LCA_3", 67), ("LCA_4", 29), ("LCA_5", 50),
       ], 0),
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [
-        ("ECM_1", 100), ("BUS1_CRUISE_CONTROL", 5),
-      ], 1),
       Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [
         ("PSCM", 100), ("DRIVER_INPUT", 100), ("PSCM_RELATED", 100),
       ], 2),
     }
+    if CP.flags & VolvoFlags.FLEXRAY_BOX:
+      parsers[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [
+        ("VCU_STATUS", float('nan')), ("ASDM_MUX", float('nan')), ("SWM", float('nan')),
+      ], FLEXRAY_BOX_BUS)
+    else:
+      parsers[Bus.pt] = CANParser(DBC[CP.carFingerprint][Bus.pt], [
+        ("ECM_1", 100), ("BUS1_CRUISE_CONTROL", 5),
+      ], 1)
+    return parsers

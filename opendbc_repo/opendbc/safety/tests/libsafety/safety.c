@@ -140,6 +140,10 @@ bool get_relay_malfunction(void){
   return relay_malfunction;
 }
 
+bool get_obd_can_routing(void){
+  return current_safety_config.obd_can_routing;
+}
+
 bool get_gas_pressed_prev(void){
   return gas_pressed_prev;
 }

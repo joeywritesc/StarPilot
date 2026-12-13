@@ -49,7 +49,7 @@
                            (0U * sizeof(char[((sizeof((rx)) / sizeof((rx)[0])) <= MAX_RX_CHECKS) ? 1 : -1])))
 #define BUILD_SAFETY_CFG(rx, tx) ((safety_config){(rx), RX_CHECKS_LEN(rx), \
                                                   (tx), (sizeof((tx)) / sizeof((tx)[0])), \
-                                                  false})
+                                                  false, false})
 #define SET_RX_CHECKS(rx, config) \
   do { \
     (config).rx_checks = (rx); \
@@ -221,6 +221,7 @@ typedef struct {
   const CanMsg *tx_msgs;
   int tx_msgs_len;
   bool disable_forwarding;
+  bool obd_can_routing; // flip CAN1 and CAN3 on bus 1
 } safety_config;
 
 typedef uint32_t (*get_checksum_t)(const CANPacket_t *msg);

@@ -6,8 +6,9 @@ import pytest
 
 from opendbc.car import car_helpers, fw_versions
 from opendbc.car.can_definitions import CanData
+from opendbc.car.flexray_box import CANID_HEARTBEAT, build_heartbeat
 from opendbc.car.volvo.interface import CarInterface
-from opendbc.car.volvo.values import CAR
+from opendbc.car.volvo.values import CAR, VolvoFlags, VolvoSafetyFlags, VolvoSPAPlatformConfig
 
 VIN = 'YV1ZWA8U0R1000001'
 V60_ENGINE = b'31361041 AJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
@@ -51,16 +52,39 @@ class VolvoCan:
     return [values]
 
 
+class FlexRayBoxOnObdPins(VolvoCan):
+  def __init__(self):
+    super().__init__()
+    self.obd = False
+
+  def set_obd(self, enabled):
+    self.obd = enabled
+
+  def recv(self, wait_for_one=False):
+    if self.obd:
+      self.frames.append(CanData(CANID_HEARTBEAT, build_heartbeat(0, mitm=False), 1))
+    return super().recv(wait_for_one)
+
+
+def spa(candidate):
+  return isinstance(CAR(candidate).config, VolvoSPAPlatformConfig)
+
+
 def discover(peer, candidate, *, cached=None, env_selection=False):
   callbacks = []
+
+  def set_obd_multiplexing(enabled):
+    callbacks.append(enabled)
+    if hasattr(peer, 'set_obd'):
+      peer.set_obd(enabled)
   with mock.patch.dict(car_helpers.os.environ, {'FINGERPRINT': str(candidate) if env_selection else '',
                                                'SKIP_FW_QUERY': '', 'DISABLE_FW_CACHE': ''}), \
        mock.patch.object(car_helpers.time, 'monotonic', side_effect=lambda: peer.clock), \
        mock.patch.object(car_helpers.time, 'sleep', side_effect=lambda seconds: setattr(peer, 'clock', peer.clock + seconds)), \
        mock.patch.object(car_helpers, 'get_present_ecus', return_value=set()) as present, \
        mock.patch.object(car_helpers, 'get_fw_versions_ordered', return_value=[]) as generic:
-    ci = car_helpers.get_car(peer.recv, peer.send, callbacks.append, False, False, cached,
-                            forced_candidate=None if env_selection else candidate)
+    ci = car_helpers.get_car(peer.recv, peer.send, set_obd_multiplexing, False, False, cached,
+                             forced_candidate=None if env_selection else candidate)
   present.assert_not_called()
   generic.assert_not_called()
   return ci, callbacks
@@ -70,8 +94,10 @@ def discover(peer, candidate, *, cached=None, env_selection=False):
 def test_selected_volvo_never_switches_to_the_obd_port_while_the_car_is_asleep(candidate):
   peer = VolvoCan()
   ci, callbacks = discover(peer, candidate)
-  assert callbacks and set(callbacks) == {False}
+  # SPA only listens on the OBD pins for a FlexRay box, never sends there, and switches back without one
+  assert callbacks and set(callbacks) == ({False, True} if spa(candidate) else {False}) and callbacks[-1] is False
   assert peer.sent and all(frame.src == 0 for frame in peer.sent)
+  assert not ci.CP.flags & VolvoFlags.FLEXRAY_BOX
   assert ci.CP.carFingerprint == candidate
   assert ci.CP.fingerprintSource == car_helpers.CarParams.FingerprintSource.fixed
 
@@ -87,7 +113,25 @@ def test_selected_v60_still_reads_its_vin_and_engine_firmware_on_bus0():
 def test_environment_selection_uses_same_query_wiring():
   peer = VolvoCan()
   _, callbacks = discover(peer, CAR.VOLVO_S60_RECHARGE, env_selection=True)
-  assert set(callbacks) == {False} and all(frame.src == 0 for frame in peer.sent)
+  assert callbacks[-1] is False and all(frame.src == 0 for frame in peer.sent)
+
+
+@pytest.mark.parametrize('candidate', [c for c in CAR if spa(c)])
+def test_selected_spa_finds_a_flexray_box_on_the_obd_pins(candidate):
+  peer = FlexRayBoxOnObdPins()
+  ci, callbacks = discover(peer, candidate)
+  assert callbacks[-1] is True  # bus 1 stays on the OBD pins through CAN fingerprinting
+  assert peer.sent and all(frame.src == 0 for frame in peer.sent)
+  assert ci.CP.flags & VolvoFlags.FLEXRAY_BOX
+  assert ci.CP.safetyConfigs[0].safetyParam == VolvoSafetyFlags.FLEXRAY_BOX
+
+
+@pytest.mark.parametrize('candidate', [c for c in CAR if not spa(c)])
+def test_other_volvos_do_not_probe_the_obd_pins(candidate):
+  peer = FlexRayBoxOnObdPins()
+  ci, callbacks = discover(peer, candidate)
+  assert set(callbacks) == {False}
+  assert not ci.CP.flags & VolvoFlags.FLEXRAY_BOX
 
 
 def test_stale_other_vehicle_cache_is_not_used_for_a_volvo_selection():

@@ -104,6 +104,14 @@ bool llcan_set_speed(FDCAN_GlobalTypeDef *FDCANx, uint32_t speed, uint32_t data_
 
     FDCANx->DBTP = (((sjw & 0xFUL)-1U)<<FDCAN_DBTP_DSJW_Pos) | (((seg1 & 0x1FU)-1U)<<FDCAN_DBTP_DTSEG1_Pos) | (((seg2 & 0xFU)-1U)<<FDCAN_DBTP_DTSEG2_Pos) | (((prescaler & 0x1FUL)-1U)<<FDCAN_DBTP_DBRP_Pos);
 
+    if (data_speed == 50000U) {
+      // enable transmitter delay compensation for 5M data rate
+      FDCANx->TDCR = ((((1U + seg1) * prescaler) & 0x7FU) << FDCAN_TDCR_TDCO_Pos);
+      FDCANx->DBTP |= FDCAN_DBTP_TDC;
+    } else {
+      FDCANx->TDCR = 0U;
+    }
+
     if (non_iso) {
       // FD non-ISO mode
       FDCANx->CCCR |= FDCAN_CCCR_NISO;

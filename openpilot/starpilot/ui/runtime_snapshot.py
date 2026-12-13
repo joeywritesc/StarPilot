@@ -44,12 +44,13 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES
 from opendbc.car.gm.values import bolt_pedal_in_drive_requires_low
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
+from opendbc.car.volvo.values import VolvoFlags
 from opendbc.car.structs import car as car_schema
 from openpilot.starpilot.ui.device_state import DeviceRequest, DeviceState
 from openpilot.starpilot.ui.home_state import DriveStatsData, HomeMode, HomeState
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
 from openpilot.starpilot.ui.onroad_state import conditional_lead_from_message
-from openpilot.starpilot.ui.onroad_state import (AlertSize, BorderSignals, ObservationKind, OnroadAlert,
+from openpilot.starpilot.ui.onroad_state import (DEFAULT_BLINK_INTERVAL_MS, AlertSize, BorderSignals, ObservationKind, OnroadAlert,
                                                 OnroadState, SpeedLimitObservation, is_personality_notice, speed_limit_from_message)
 from openpilot.starpilot.ui.unified_speed_presentation import (displayed_adjusted_limit_mps, displayed_limit_mps,
                                                               positive, retaining_limit)
@@ -327,6 +328,15 @@ class PersonalityNotice:
     if now_ns < self._until_ns:
       return OnroadAlert(AlertSize.MID, self._label, "Driving Personality", alert_type="personalityChanged/warning")
     return native_alert
+
+
+VOLVO_FLEXRAY_BLINK_INTERVAL_MS = 400
+
+
+def blink_interval_ms(cp) -> int:
+  if cp is not None and getattr(cp, 'brand', '') == 'volvo' and int(getattr(cp, 'flags', 0)) & VolvoFlags.FLEXRAY_BOX:
+    return VOLVO_FLEXRAY_BLINK_INTERVAL_MS
+  return DEFAULT_BLINK_INTERVAL_MS
 
 
 class RuntimeSnapshotAdapter:
@@ -611,7 +621,8 @@ class RuntimeSnapshotAdapter:
     border_signals = (BorderSignals(bool(getattr(display_car, 'leftBlinker', False)),
                                     bool(getattr(display_car, 'rightBlinker', False)),
                                     bool(getattr(display_car, 'leftBlindspot', False)),
-                                    bool(getattr(display_car, 'rightBlindspot', False))) if display_car_valid else None)
+                                    bool(getattr(display_car, 'rightBlindspot', False)),
+                                    blink_interval_ms(ui.CP)) if display_car_valid else None)
     cp = ui.CP
     traffic = None
     traffic_envelope = curve_envelope

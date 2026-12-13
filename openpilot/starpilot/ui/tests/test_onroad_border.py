@@ -77,6 +77,32 @@ class TestOnroadBorder(unittest.TestCase):
       self.assertEqual((rect.x - stroke, rect.y - stroke, rect.x + rect.width + stroke, rect.y + rect.height + stroke),
                        (0, 0, 476, 240))
 
+  def test_blink_interval_follows_border_signals(self):
+    default = state(BorderSignals(True, False, False, False))
+    volvo = state(BorderSignals(True, False, False, False, blink_interval_ms=400))
+    # 500 ms default: lit for 0-500 ms; Volvo FlexRay: lit for 0-400 ms, then dark until 800 ms
+    self.assertEqual(half_colors(default, 0.45)[0], onroad_border.SIGNAL_YELLOW)
+    self.assertIsNone(half_colors(volvo, 0.45)[0])
+    self.assertEqual(half_colors(volvo, 0.85)[0], onroad_border.SIGNAL_YELLOW)
+    self.assertIsNone(half_colors(default, 0.85)[0])
+    # the blind-spot flicker rate is unchanged
+    self.assertIsNone(half_colors(state(BorderSignals(False, True, True, False, blink_interval_ms=400)), 0.3)[1])
+
+  def test_only_volvo_flexray_box_cars_change_the_blink_interval(self):
+    from openpilot.starpilot.ui.runtime_snapshot import VOLVO_FLEXRAY_BLINK_INTERVAL_MS, blink_interval_ms
+    from opendbc.car.structs import CarParams
+    from opendbc.car.volvo.values import VolvoFlags
+    flexray_box = int(VolvoFlags.FLEXRAY_BOX)
+    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='volvo', flags=flexray_box)), VOLVO_FLEXRAY_BLINK_INTERVAL_MS)
+    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='volvo')), 500)
+    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='toyota', flags=flexray_box)), 500)
+    self.assertEqual(blink_interval_ms(None), 500)
+
+  def test_visual_warning_keeps_the_car_blink_interval(self):
+    current = state(BorderSignals(True, False, False, False, blink_interval_ms=400))
+    visual = visual_border_state(current, Signals(True, False, False, False, False, True, False))
+    self.assertEqual(visual.border_signals, BorderSignals(True, False, True, False, blink_interval_ms=400))
+
   def test_stale_or_invalid_car_clears_visual_signal(self):
     ui = vehicle_ui(self.enterContext(TemporaryDirectory()),
                     openpilotLongitudinalControl=True, carFingerprint="OTHER", pcmCruise=False)
@@ -95,6 +121,18 @@ class TestOnroadBorder(unittest.TestCase):
     ui.sm.logMonoTime['carState'] = NOW
     car.canValid = False
     self.assertIsNone(adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals)
+
+  def test_volvo_flexray_snapshot_uses_the_lamp_rate(self):
+    from opendbc.car.volvo.values import VolvoFlags
+    from openpilot.starpilot.ui.runtime_snapshot import VOLVO_FLEXRAY_BLINK_INTERVAL_MS
+    ui = vehicle_ui(self.enterContext(TemporaryDirectory()), brand='volvo', flags=int(VolvoFlags.FLEXRAY_BOX),
+                    carFingerprint="POLESTAR_2", pcmCruise=True)
+    car = ui.sm['carState']
+    car.canValid = True
+    car.canTimeout = False
+    car.leftBlinker = True
+    signals = RuntimeSnapshotAdapter(ui).build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals
+    self.assertEqual(signals.blink_interval_ms, VOLVO_FLEXRAY_BLINK_INTERVAL_MS)
 
 
 @pytest.mark.parametrize('viewport', [None, (2880, 1080)])
