@@ -37,21 +37,25 @@ def flexray_box_interface(identity, alpha=False):
 
 def flexray(name, values, cycle, source=fb.SRC_ECU):
   _, data, _ = FLEXRAY.make_can_msg(name, FLEXRAY_BOX_BUS, values)
-  frame_id = {'VCU_STATUS': 14, 'ASDM_MUX': 10, 'SWM': 20}[name]
+  frame_id = {'VCU_STATUS_0E': 14, 'VCU_STATUS_1C': 28, 'ASDM': 10, 'SWM': 20}[name]
   return fb.forward_id(source, frame_id, cycle), data, FLEXRAY_BOX_BUS
 
 
-def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_frame=True, counter=None, blinker=None):
+def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_frame=True, counter=None, blinker=None,
+                        pedal=None):
   """bus 0/2 as on any SPA car; bus 1 is the FlexRay box: a 10 Hz heartbeat and forwarded frames 14, 10 and 20 at 50 Hz.
-  blinker: None = no SWM frame, else 'left', 'right' or '' (SWM present, no indication)."""
+  blinker: None = no SWM frame, else 'left', 'right' or '' (SWM present, no indication).
+  pedal: None = no VCU_STATUS_1C frame, else the accelerator pedal position in percent."""
   result = [m for m in sources(identity, frame=frame) if m[2] != FLEXRAY_BOX_BUS]
   if heartbeat and frame % 10 == 0:
     result.append((fb.CANID_HEARTBEAT, fb.build_heartbeat((frame // 10) if counter is None else counter), FLEXRAY_BOX_BUS))
   if frame % 2 == 0:
     cycle = (frame * 2) % 64  # cycle % 4 == 0, as subscribed
     if cruise_frame:
-      result.append(flexray('VCU_STATUS', {'CRUISE_ENABLED': int(cruise)}, cycle))
-    result.append(flexray('ASDM_MUX', GENUINE_ASDM, cycle))
+      result.append(flexray('VCU_STATUS_0E', {'CRUISE_ENABLED': int(cruise)}, cycle))
+    if pedal is not None:
+      result.append(flexray('VCU_STATUS_1C', {'ACCEL_PEDAL': pedal}, cycle))
+    result.append(flexray('ASDM', GENUINE_ASDM, cycle))
     if blinker is not None:
       result.append(flexray('SWM', {'LEFT_SIGNAL_ACTIVE': int(blinker == 'left'), 'RIGHT_SIGNAL_ACTIVE': int(blinker == 'right')},
                             cycle, source=fb.SRC_VEHICLE))
@@ -209,6 +213,26 @@ def test_blinkers_from_flexray_swm():
   assert not states[-1].leftBlinker
 
 
+def test_gas_from_flexray_vcu_status_1c():
+  cp, ci = flexray_box_interface('POLESTAR_2')
+  lib = start_safety(cp)
+  states, _ = run(ci, lib, car_control(), 50, pedal=0)
+  assert not states[-1].gasPressed
+  states, _ = run(ci, lib, car_control(), 10, start=50, pedal=0.75)
+  assert not states[-1].gasPressed
+  states, _ = run(ci, lib, car_control(), 10, start=60, pedal=20)
+  assert states[-1].gasPressed and states[-1].canValid
+
+  # A stale VCU_STATUS_1C frame must not leave gas latched on
+  states, _ = run(ci, lib, car_control(), 30, start=70)
+  assert not states[-1].gasPressed
+
+
+def test_gas_subscribed():
+  from opendbc.car.volvo.values import FLEXRAY_BOX_CONFIG, FLEXRAY_VCU_STATUS_1C
+  assert FLEXRAY_VCU_STATUS_1C in FLEXRAY_BOX_CONFIG.route_map
+
+
 def test_blinkers_subscribed():
   from opendbc.car.volvo.values import FLEXRAY_BOX_CONFIG, FLEXRAY_SWM
   assert FLEXRAY_SWM in FLEXRAY_BOX_CONFIG.route_map
@@ -220,7 +244,7 @@ def test_injected_copy_does_not_count_as_cruise():
   for frame in range(50):
     lib.set_timer(frame * 10000)
     for msg in [(fb.CANID_HEARTBEAT, fb.build_heartbeat(frame), FLEXRAY_BOX_BUS),
-                flexray('VCU_STATUS', {'CRUISE_ENABLED': 1}, 0, source=fb.SRC_INJECTED)]:
+                flexray('VCU_STATUS_0E', {'CRUISE_ENABLED': 1}, 0, source=fb.SRC_INJECTED)]:
       lib.safety_rx_hook(packet(msg))
   assert not lib.get_controls_allowed()
 
@@ -233,7 +257,7 @@ def test_dev_injection_copies_genuine_asdm():
   _, sent = run(ci, lib, car_control(), 200, start=20)
   asdm = [m for m in sent if m[0] == 0x0A]
   assert len(asdm) == 100  # 50 Hz
-  _, genuine, _ = FLEXRAY.make_can_msg('ASDM_MUX', FLEXRAY_BOX_BUS, GENUINE_ASDM)
+  _, genuine, _ = FLEXRAY.make_can_msg('ASDM', FLEXRAY_BOX_BUS, GENUINE_ASDM)
   for _, data, bus in asdm:
     assert bus == FLEXRAY_BOX_BUS and len(data) == 32
     assert data[8:] == genuine[8:]  # everything the FlexRay box splices is the genuine frame, request included
@@ -251,10 +275,10 @@ def test_dev_injection_needs_engagement():
 
 @pytest.mark.parametrize('accel, raw', ((-3.5, -448), (2.0, 256), (-5.0, -448), (3.0, 256), (0.0, 0)))
 def test_asdm_clip_matches_safety_bounds(accel, raw):
-  from opendbc.car.volvo.volvocan import create_asdm_mux_message
+  from opendbc.car.volvo.volvocan import create_asdm_message
   import numpy as np
   clipped = float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
-  _, data, _ = create_asdm_mux_message(FLEXRAY, GENUINE_ASDM, clipped, FLEXRAY_BOX_BUS)
+  _, data, _ = create_asdm_message(FLEXRAY, GENUINE_ASDM, clipped, FLEXRAY_BOX_BUS)
   value = (data[8] << 2) | (data[9] >> 6)
   assert value - 1024 * (value >> 9) == raw
 

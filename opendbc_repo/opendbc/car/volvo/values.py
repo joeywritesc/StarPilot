@@ -24,22 +24,24 @@ class VolvoSafetyFlags(IntFlag):
 
 class VolvoFlags(IntFlag):
   FLEXRAY_BOX = 1
-  FLEXRAY_INJECT_DEV = 2  # dev: inject ASDM_MUX through the FlexRay box (the alpha longitudinal toggle), see interface.py
+  FLEXRAY_INJECT_DEV = 2  # dev: inject ASDM through the FlexRay box (the alpha longitudinal toggle), see interface.py
 
 
 FLEXRAY_BOX_BUS = 1
-FLEXRAY_ASDM_MUX = 10
-FLEXRAY_VCU_STATUS = 14
+FLEXRAY_ASDM = 10
+FLEXRAY_VCU_STATUS_0E = 14
 FLEXRAY_SWM = 20
+FLEXRAY_VCU_STATUS_1C = 28
 FLEXRAY_BOX_CONFIG = FlexRayBoxConfig(
   bus=FLEXRAY_BOX_BUS,
   routes=(
-    FlexRayRoute(FLEXRAY_VCU_STATUS, cycle_mask=0x03, cycle_base=0, source=SRC_ECU),
-    FlexRayRoute(FLEXRAY_ASDM_MUX, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
+    FlexRayRoute(FLEXRAY_VCU_STATUS_0E, cycle_mask=0x03, cycle_base=0, source=SRC_ECU),
+    FlexRayRoute(FLEXRAY_VCU_STATUS_1C, cycle_mask=0x03, cycle_base=0, source=SRC_ECU),
+    FlexRayRoute(FLEXRAY_ASDM, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
     FlexRayRoute(FLEXRAY_SWM, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
   ),
   channels=(
-    InjectionChannel(FLEXRAY_ASDM_MUX, source_mask=SOURCE_MASK_FR2, direction=DIRECTION_TO_FR1, cycle_mask=0x03, cycle_base=0,
+    InjectionChannel(FLEXRAY_ASDM, source_mask=SOURCE_MASK_FR2, direction=DIRECTION_TO_FR1, cycle_mask=0x03, cycle_base=0,
                      gate_byte_offset=0, gate_mask=0x80, gate_expect=0x80),
   ),
   data_rate=DATA_RATE_5M,

@@ -44,10 +44,10 @@
 
 // FlexRay box
 #define VOLVO_FLAG_FLEXRAY_BOX 16U
-#define VOLVO_FR_ASDM_MUX      0x0AU
-#define VOLVO_FR_VCU_STATUS    14U
-#define VOLVO_FR_VCU_STATUS_LEN 32U
-#define VOLVO_FLEXRAY_BOX_TX_CNT 3   // host heartbeat, CMD, ASDM_MUX: last in VOLVO_TX_MSGS
+#define VOLVO_FR_ASDM              0x0AU
+#define VOLVO_FR_VCU_STATUS_0E     14U
+#define VOLVO_FR_VCU_STATUS_0E_LEN 32U
+#define VOLVO_FLEXRAY_BOX_TX_CNT 3   // host heartbeat, CMD, ASDM: last in VOLVO_TX_MSGS
 #define VOLVO_FRONT_1_RX_CNT 2      // ECM_1, BUS1_CRUISE_CONTROL: last in volvo_rx_checks_spa
 #define VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US 250000U // 250 ms; 10 missed frames
 #define VOLVO_ASDM_ACCEL_MIN (-448)  // -3.5 m/s^2 (1/128 m/s^2 per bit)
@@ -195,7 +195,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
 static void volvo_cma_optional_rx(const CANPacket_t *msg) {
   if (volvo_flexray_box && (msg->bus == VOLVO_PT_BUS)) {
     flexray_box_rx(msg);
-    if (flexray_box_genuine_frame(msg, VOLVO_FR_VCU_STATUS, VOLVO_FR_VCU_STATUS_LEN)) {
+    if (flexray_box_genuine_frame(msg, VOLVO_FR_VCU_STATUS_0E, VOLVO_FR_VCU_STATUS_0E_LEN)) {
       // todo tgf 12/10/26: no FlexRay accelerator pedal found yet, so gas_pressed stays false in this mode
       volvo_flexray_box_cruise_seen = true;
       volvo_flexray_box_cruise_ts = microsecond_timer_get();
@@ -263,7 +263,7 @@ static bool volvo_cma_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == FLEXRAY_BOX_CMD) {
     tx &= flexray_box_cmd_allowed(msg);
   }
-  if (msg->addr == VOLVO_FR_ASDM_MUX) {
+  if (msg->addr == VOLVO_FR_ASDM) {
     // ASDM_ACCEL_DECEL_REQUEST: byte 8 and the top 2 bits of byte 9, signed
     const uint32_t accel_raw = ((uint32_t)msg->data[8] << 2U) | ((uint32_t)msg->data[9] >> 6U);
     const int accel = to_signed((int)accel_raw, 10);
@@ -393,7 +393,7 @@ static safety_config volvo_cma_init(uint16_t param) {
     // FlexRay box link on bus 1 (no relay on that bus); the last VOLVO_FLEXRAY_BOX_TX_CNT entries, FlexRay box mode only
     {FLEXRAY_BOX_HOST_HEARTBEAT, VOLVO_PT_BUS, FLEXRAY_BOX_HOST_HB_LEN, .check_relay = false},  // FlexRay box liveness for injection
     {FLEXRAY_BOX_CMD, VOLVO_PT_BUS, FLEXRAY_BOX_CMD_LEN, .check_relay = false},  // FlexRay box commands, opcode-limited in the TX hook
-    {VOLVO_FR_ASDM_MUX, VOLVO_PT_BUS, 32, .check_relay = false},  // ASDM_MUX injection payload, accel bounded in the TX hook
+    {VOLVO_FR_ASDM, VOLVO_PT_BUS, 32, .check_relay = false},  // ASDM injection payload, accel bounded in the TX hook
   };
 
   static RxCheck volvo_rx_checks_spa[] = {

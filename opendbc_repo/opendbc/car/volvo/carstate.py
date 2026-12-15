@@ -30,8 +30,8 @@ class CarState(CarStateBase):
     self.flexray_box = bool(CP.flags & VolvoFlags.FLEXRAY_BOX)
     if self.flexray_box:
       self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
-    self.msg_asdm_mux = {}
-    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS", "ASDM_MUX", "SWM"), FLEXRAY_FRAME_MAX_AGE)
+    self.msg_asdm = {}
+    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM"), FLEXRAY_FRAME_MAX_AGE)
     self.gas_pressed_prev = False
     self.dispatch_lca_2_msg = False
     self.msg_pscm = {}
@@ -80,10 +80,6 @@ class CarState(CarStateBase):
     ret.vEgoRaw = cp_main.vl["SPEED"]["SPEED"] * SPEED_TO_MS
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
     ret.standstill = ret.vEgoRaw <= 0.1 # 0.1 m/s
-    if self.flexray_box:
-      ret.gasPressed = False  # todo tgf 12/10/26: find the accelerator pedal on FlexRay (ECM_1 is not on bus 1 with the FlexRay box)
-    else:
-      ret.gasPressed = can_parsers[Bus.pt].vl["ECM_1"]["ACCELERATOR_PEDAL_POS"] > 1.0  # percent
     ret.brakePressed = cp_main.vl["LCA_2"]["BRAKE_PEDAL_PRESSED_B"] == 1
     ret.parkingBrake = False # TODO: add parking brake
     ret.espActive = cp_main.vl["LCA_2"]["ESC_ACTUATING"] == 1 and cp_main.vl["LCA_2"]["ESC_ELIGIBLE"] == 1
@@ -99,19 +95,19 @@ class CarState(CarStateBase):
       cp_adas = can_parsers[Bus.adas]
       fresh = self._update_flexray_frame_ages(cp_adas)
       present = self.flexray_box_monitor.present
-      cruise_raw = present and fresh["VCU_STATUS"] and cp_adas.vl["VCU_STATUS"]["CRUISE_ENABLED"] == 1
+      ret.gasPressed = present and fresh["VCU_STATUS_1C"] and cp_adas.vl["VCU_STATUS_1C"]["ACCEL_PEDAL"] > 1.0  # percent
+      ret.cruiseState.enabled = present and fresh["VCU_STATUS_0E"] and cp_adas.vl["VCU_STATUS_0E"]["CRUISE_ENABLED"] == 1
       # todo tgf 12/10/26: copy-forward source for dev injection
-      self.msg_asdm_mux = dict(cp_adas.vl["ASDM_MUX"]) if fresh["ASDM_MUX"] else {}
+      self.msg_asdm = dict(cp_adas.vl["ASDM"]) if fresh["ASDM"] else {}
       blinkers_valid = present and fresh["SWM"]
       ret.leftBlinker = blinkers_valid and cp_adas.vl["SWM"]["LEFT_SIGNAL_ACTIVE"] == 1
       ret.rightBlinker = blinkers_valid and cp_adas.vl["SWM"]["RIGHT_SIGNAL_ACTIVE"] == 1
     else:
-      cruise_raw = can_parsers[Bus.pt].vl["BUS1_CRUISE_CONTROL"]["CRUISE_CONTROL_SPA_ENABLED"] == 1 # inverted (0 = cruise on, 1 = cruise off)
-    ret.cruiseState.enabled = cruise_raw
-
-    ret.cruiseState.available = True  # TODO: Determine actual availability
+      ret.gasPressed = can_parsers[Bus.pt].vl["ECM_1"]["ACCELERATOR_PEDAL_POS"] > 1.0  # percent
+      ret.cruiseState.enabled = can_parsers[Bus.pt].vl["BUS1_CRUISE_CONTROL"]["CRUISE_CONTROL_SPA_ENABLED"] == 1 # inverted (0 = cruise on, 1 = cruise off)
 
     self.gas_pressed_prev = ret.gasPressed
+    ret.cruiseState.available = True  # TODO: Determine actual availability
     ret.cruiseState.speed = 0  # TODO: Find cruise set speed
     ret.cruiseState.nonAdaptive = False
     ret.cruiseState.standstill = ret.standstill # TODO: Find cruise control standstill signal
@@ -232,7 +228,7 @@ class CarState(CarStateBase):
     }
     if CP.flags & VolvoFlags.FLEXRAY_BOX:
       parsers[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [
-        ("VCU_STATUS", float('nan')), ("ASDM_MUX", float('nan')), ("SWM", float('nan')),
+        ("VCU_STATUS_0E", float('nan')), ("VCU_STATUS_1C", float('nan')), ("ASDM", float('nan')), ("SWM", float('nan')),
       ], FLEXRAY_BOX_BUS)
     else:
       parsers[Bus.pt] = CANParser(DBC[CP.carFingerprint][Bus.pt], [

@@ -5,7 +5,7 @@ Modes: opendbc/safety/modes/volvo_cma.h with the car-agnostic opendbc/safety/mod
 
 Bus 1 carries no front_1 frames. Cruise comes from forwarded FlexRay frame 14 while the FlexRay box's
 heartbeat is fresh; the comma may send the host heartbeat, a limited set of FlexRay box commands and the
-ASDM_MUX accel request (bounded, only with controls allowed).
+ASDM accel request (bounded, only with controls allowed).
 Companion to: opendbc/car/flexray_box.py, opendbc/car/volvo/carstate.py.
 """
 import unittest
@@ -19,7 +19,7 @@ from opendbc.safety.tests.common import CANPackerSafety
 from opendbc.safety.tests.libsafety import libsafety_py
 
 FLEXRAY_BOX_BUS = 1
-ASDM_MUX = 0x0A
+ASDM = 0x0A
 HEARTBEAT_MAX_AGE_US = 2500000  # FLEXRAY_BOX_HEARTBEAT_MAX_AGE_US
 CRUISE_MAX_AGE_US = 250000      # VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US
 ACCEL_MIN, ACCEL_MAX = -448, 256  # VOLVO_ASDM_ACCEL_MIN/MAX
@@ -60,7 +60,7 @@ class TestVolvoCMAFlexRayBox(unittest.TestCase):
     self.counter += 1
 
   def _cruise(self, enabled, source=fb.SRC_ECU, frame_id=14, cycle=0, tag=fb.FWD_TAG_SINGLE, length=32):
-    data = self.flexray.make_can_msg('VCU_STATUS', FLEXRAY_BOX_BUS, {'CRUISE_ENABLED': int(enabled)})[1]
+    data = self.flexray.make_can_msg('VCU_STATUS_0E', FLEXRAY_BOX_BUS, {'CRUISE_ENABLED': int(enabled)})[1]
     self._rx(fb.forward_id(source, frame_id, cycle, tag), data[:length])
 
   def _speed(self):
@@ -221,19 +221,19 @@ class TestVolvoCMAFlexRayBox(unittest.TestCase):
     self.assertFalse(self._tx(fb.CANID_CMD, fb.build_cmd(fb.CMD_SET_DATA_RATE, 1)))  # no argument
 
   def test_asdm_needs_controls_and_fresh_flexray_box(self):
-    self.assertFalse(self._tx(ASDM_MUX, asdm(0)))
+    self.assertFalse(self._tx(ASDM, asdm(0)))
     self._engage()
-    self.assertTrue(self._tx(ASDM_MUX, asdm(0)))
-    self.assertFalse(self._tx(ASDM_MUX, asdm(0), bus=0))
+    self.assertTrue(self._tx(ASDM, asdm(0)))
+    self.assertFalse(self._tx(ASDM, asdm(0), bus=0))
     self.now = CRUISE_MAX_AGE_US + 1
     self.safety.set_timer(self.now)
-    self.assertFalse(self._tx(ASDM_MUX, asdm(0)))
+    self.assertFalse(self._tx(ASDM, asdm(0)))
 
   def test_asdm_accel_bounds(self):
     self._engage()
     base = bytes(range(32))  # bits around the request must not matter
     for raw in range(-512, 512):
-      self.assertEqual(self._tx(ASDM_MUX, asdm(raw, base)), ACCEL_MIN <= raw <= ACCEL_MAX, raw)
+      self.assertEqual(self._tx(ASDM, asdm(raw, base)), ACCEL_MIN <= raw <= ACCEL_MAX, raw)
 
   def test_flexray_box_tx_not_allowed_without_flexray_box_mode(self):
     self.assertEqual(self.safety.set_safety_hooks(SAFETY_VOLVO, 0), 0)
@@ -241,7 +241,7 @@ class TestVolvoCMAFlexRayBox(unittest.TestCase):
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(fb.CANID_HOST_HEARTBEAT, bytes(12)))
     self.assertFalse(self._tx(fb.CANID_CMD, fb.build_cmd(fb.CMD_SUBSCRIBE, 0)))
-    self.assertFalse(self._tx(ASDM_MUX, asdm(0)))
+    self.assertFalse(self._tx(ASDM, asdm(0)))
 
   def test_lateral_replacements_still_allowed(self):
     # The FlexRay box mode keeps the SPA lateral TX list; LCA_2 is one of the replaced frames.

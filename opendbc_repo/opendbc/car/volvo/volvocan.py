@@ -107,7 +107,7 @@ def create_lca_4_message(packer, msg_lca_4: dict):
   }
   return packer.make_can_msg('LCA_4', 2, values)
 
-def create_asdm_mux_message(packer, msg_asdm_mux: dict, accel: float, bus: int):
-  """ASDM_MUX (FlexRay 0x0A) - splices accel/decel into forwarded FlexRay frame"""
-  values = msg_asdm_mux | {'ASDM_ACCEL_DECEL_REQUEST': accel}
-  return packer.make_can_msg('ASDM_MUX', bus, values)
+def create_asdm_message(packer, msg_asdm: dict, accel: float, bus: int):
+  """ASDM (FlexRay 0x0A) - splices accel/decel into forwarded FlexRay frame"""
+  values = msg_asdm | {'ASDM_ACCEL_DECEL_REQUEST': accel}
+  return packer.make_can_msg('ASDM', bus, values)

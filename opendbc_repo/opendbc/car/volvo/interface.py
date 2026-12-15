@@ -68,7 +68,7 @@ class CarInterface(CarInterfaceBase):
     ret.radarUnavailable = Bus.radar not in DBC[candidate]
     ret.alphaLongitudinalAvailable = eucd or flexray_box
     if flexray_box and alpha_long:
-      # todo tgf 12/10/26: exercise ASDM_MUX injection through the FlexRay box
+      # todo tgf 12/10/26: exercise ASDM injection through the FlexRay box
       #  openpilot longitudinal stays off, so CarController copies the genuine accel request through unchanged
       ret.flags |= VolvoFlags.FLEXRAY_INJECT_DEV.value
     if eucd:
