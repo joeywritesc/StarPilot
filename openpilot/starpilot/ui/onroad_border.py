@@ -13,6 +13,13 @@ from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
 
 BLINDSPOT_RED = rl.Color(201, 34, 49, 255)
 SIGNAL_YELLOW = rl.Color(255, 214, 0, 255)
+BLINK_INTERVAL_MS = 500            # own blink timer, for cars without lamp state
+BLINDSPOT_BLINK_INTERVAL_MS = 250  # faster while a blind spot is shown: a warning, not the lamps
+COMPACT_BLINK_PERIOD_S = .375
+
+
+def timed_blink(time_s: float, interval_ms: int) -> bool:
+  return (int(time_s * 1000) % (interval_ms * 2)) < interval_ms
 
 
 def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.Color | None]:
@@ -22,17 +29,23 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
     return None, None
   appearance = state.appearance
   blindspot_present = appearance.show_blindspot_border and (signals.left_blindspot or signals.right_blindspot)
-  interval_ms = 250 if blindspot_present else signals.blink_interval_ms
-  blinker_on = (int(time_s * 1000) % (interval_ms * 2)) < interval_ms
+  if blindspot_present:
+    blinker_on = timed_blink(time_s, BLINDSPOT_BLINK_INTERVAL_MS)
+    lit = (signals.left_blinker and blinker_on, signals.right_blinker and blinker_on)
+  elif signals.lamps is not None:
+    lit = signals.lamps
+  else:
+    blinker_on = timed_blink(time_s, BLINK_INTERVAL_MS)
+    lit = (signals.left_blinker and blinker_on, signals.right_blinker and blinker_on)
 
-  def color(blindspot: bool, blinker: bool) -> rl.Color | None:
+  def color(blindspot: bool, signal_lit: bool) -> rl.Color | None:
     if appearance.show_blindspot_border and blindspot:
       return BLINDSPOT_RED
-    if appearance.show_signal_border and blinker and blinker_on:
+    if appearance.show_signal_border and signal_lit:
       return SIGNAL_YELLOW
     return None
 
-  return color(signals.left_blindspot, signals.left_blinker), color(signals.right_blindspot, signals.right_blinker)
+  return color(signals.left_blindspot, lit[0]), color(signals.right_blindspot, lit[1])
 
 
 def compact_border(document) -> tuple[rl.Rectangle, int]:
@@ -54,9 +67,14 @@ def draw_turn_signal(x: float, y: float, direction: int, alpha: int = 255, *, bl
 
 def render_compact_turn_signals(state: OnroadState, time_s: float) -> None:
   signals = state.border_signals
-  if (not state.camera_available or state.alert.size != AlertSize.NONE or
-      signals is None or not math.isfinite(time_s) or int(time_s / .375) % 2):
+  if not state.camera_available or state.alert.size != AlertSize.NONE or signals is None or not math.isfinite(time_s):
     return
-  for active, x, direction in ((signals.left_blinker, 122, -1), (signals.right_blinker, 250, 1)):
+  if signals.lamps is not None:
+    lit = signals.lamps
+  elif int(time_s / COMPACT_BLINK_PERIOD_S) % 2:
+    return
+  else:
+    lit = (signals.left_blinker, signals.right_blinker)
+  for active, x, direction in ((lit[0], 122, -1), (lit[1], 250, 1)):
     if active:
       draw_turn_signal(x, 5, direction)

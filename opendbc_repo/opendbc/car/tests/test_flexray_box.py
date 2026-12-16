@@ -146,12 +146,13 @@ class Harness:
     self.data_rate = fb.DATA_RATE_2M
     # Simulated FlexRay box inventory: {source: [InventoryEntry]}; None = firmware without GET_INVENTORY
     self.inventory = GOOD_INVENTORY if inventory is None else inventory
+    self.extra_frames = []  # delivered with the next step, e.g. injected-frame echoes
 
   def step(self, n=1):
     sends = self.sends
     for _ in range(n):
       nanos = self.frame * 10_000_000
-      frames = []
+      frames, self.extra_frames = self.extra_frames, []
       if self.alive and self.frame % 10 == 0:
         frames.append((fb.CANID_HEARTBEAT, fb.build_heartbeat(self.counter, mitm=self.mitm, injector=self.injector,
                                                               forward_all=self.forward_all, fr_active=self.fr_active,
@@ -292,6 +293,64 @@ def test_session_reasserts_after_flexray_box_disappears():
   h.injector = False
   h.step(100)
   assert h.cmd_codes()[3:] == [fb.CMD_SUBSCRIBE, fb.CMD_CHANNEL_CONFIGURE, fb.CMD_INJECTOR_ENABLE]
+
+
+def test_monitor_counts_injected_echoes():
+  m = fb.FlexRayBoxMonitor(BUS)
+  m.update([(0, [(fb.forward_id(fb.SRC_INJECTED, 10, 0), bytes(32), BUS), (fb.forward_id(fb.SRC_INJECTED, 10, 4), bytes(32), BUS),
+                 (fb.forward_id(fb.SRC_VEHICLE, 10, 0), bytes(32), BUS), (fb.forward_id(fb.SRC_INJECTED, 10, 0), bytes(32), 0)])])
+  assert m.injected == {10: 2}
+
+
+ASDM_GATE_OPEN = bytes([0xC0]) + bytes(31)
+ASDM_GATE_CLOSED = bytes([0x40]) + bytes(31)
+
+
+def run_payloads(h, frames, payload=ASDM_GATE_OPEN, echo=False, step=2):
+  """Send a mirrored payload for frame 10 every `step` frames, optionally echoed back like a splicing FlexRay box."""
+  for _ in range(frames // step):
+    h.session.note_payload(h.frame, h.monitor, 10, payload)
+    if echo:
+      h.extra_frames.append((fb.forward_id(fb.SRC_INJECTED, 10, 0), payload, BUS))
+    h.step(step)
+
+
+def injecting_harness():
+  h = Harness(want_injector=True)
+  h.step(100)
+  assert h.injector
+  return h
+
+
+def test_splice_watchdog_flags_payloads_that_are_never_spliced(monkeypatch):
+  errors = []
+  monkeypatch.setattr(fb.carlog, 'error', lambda msg, *args: errors.append(msg % args))
+  h = injecting_harness()
+  run_payloads(h, fb.SPLICE_TIMEOUT - 4)
+  assert not h.session.splices_stalled
+  run_payloads(h, 10)
+  assert h.session.splices_stalled == {10}
+  run_payloads(h, 300)
+  assert len(errors) == 1 and 'frame 10' in errors[0]  # once per stall
+  run_payloads(h, 4, echo=True)
+  assert not h.session.splices_stalled
+
+
+@pytest.mark.parametrize("case", ["splicing", "gate closed", "injector off", "gaps between payloads"])
+def test_splice_watchdog_quiet_when_no_splice_is_expected_or_missing(case):
+  h = injecting_harness()
+  if case == "injector off":
+    h.want_injector = False
+    h.step(20)
+    assert not h.injector
+  for _ in range(4):
+    if case == "gaps between payloads":
+      run_payloads(h, fb.SPLICE_TIMEOUT // 2)
+      h.step(fb.SPLICE_PAYLOAD_GAP + 1)
+    else:
+      run_payloads(h, fb.SPLICE_TIMEOUT, payload=ASDM_GATE_CLOSED if case == "gate closed" else ASDM_GATE_OPEN,
+                   echo=case == "splicing")
+  assert not h.session.splices_stalled
 
 
 def test_inventory_frame_round_trip():

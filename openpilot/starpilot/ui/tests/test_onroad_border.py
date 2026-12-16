@@ -77,31 +77,44 @@ class TestOnroadBorder(unittest.TestCase):
       self.assertEqual((rect.x - stroke, rect.y - stroke, rect.x + rect.width + stroke, rect.y + rect.height + stroke),
                        (0, 0, 476, 240))
 
-  def test_blink_interval_follows_border_signals(self):
-    default = state(BorderSignals(True, False, False, False))
-    volvo = state(BorderSignals(True, False, False, False, blink_interval_ms=400))
-    # 500 ms default: lit for 0-500 ms; Volvo FlexRay: lit for 0-400 ms, then dark until 800 ms
-    self.assertEqual(half_colors(default, 0.45)[0], onroad_border.SIGNAL_YELLOW)
-    self.assertIsNone(half_colors(volvo, 0.45)[0])
-    self.assertEqual(half_colors(volvo, 0.85)[0], onroad_border.SIGNAL_YELLOW)
-    self.assertIsNone(half_colors(default, 0.85)[0])
-    # the blind-spot flicker rate is unchanged
-    self.assertIsNone(half_colors(state(BorderSignals(False, True, True, False, blink_interval_ms=400)), 0.3)[1])
+  def test_default_blink_timer_without_lamp_state(self):
+    timed = state(BorderSignals(True, False, False, False))
+    # 500 ms on, 500 ms off while the blinker is on
+    self.assertEqual(half_colors(timed, 0.45)[0], onroad_border.SIGNAL_YELLOW)
+    self.assertIsNone(half_colors(timed, 0.55)[0])
+    self.assertEqual(half_colors(timed, 1.05)[0], onroad_border.SIGNAL_YELLOW)
 
-  def test_only_volvo_flexray_box_cars_change_the_blink_interval(self):
-    from openpilot.starpilot.ui.runtime_snapshot import VOLVO_FLEXRAY_BLINK_INTERVAL_MS, blink_interval_ms
-    from opendbc.car.structs import CarParams
-    from opendbc.car.volvo.values import VolvoFlags
-    flexray_box = int(VolvoFlags.FLEXRAY_BOX)
-    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='volvo', flags=flexray_box)), VOLVO_FLEXRAY_BLINK_INTERVAL_MS)
-    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='volvo')), 500)
-    self.assertEqual(blink_interval_ms(CarParams.new_message(brand='toyota', flags=flexray_box)), 500)
-    self.assertEqual(blink_interval_ms(None), 500)
+  def test_lamp_state_drives_the_blink(self):
+    for t in (0.05, 0.45, 0.55, 1.05):  # independent of the timer
+      self.assertEqual(half_colors(state(BorderSignals(True, False, False, False, lamps=(True, False))), t),
+                       (onroad_border.SIGNAL_YELLOW, None))
+      self.assertEqual(half_colors(state(BorderSignals(True, False, False, False, lamps=(False, False))), t), (None, None))
+    # hazards: both lamps; the last flash ends while the blinker still holds
+    self.assertEqual(half_colors(state(BorderSignals(True, True, False, False, lamps=(True, True))), 0.55),
+                     (onroad_border.SIGNAL_YELLOW, onroad_border.SIGNAL_YELLOW))
+    self.assertEqual(half_colors(state(BorderSignals(False, False, False, False, lamps=(True, False))), 0.55)[0],
+                     onroad_border.SIGNAL_YELLOW)
+    self.assertIsNone(half_colors(state(BorderSignals(True, False, False, False, lamps=(True, False)), signal_enabled=False), 0.1)[0])
 
-  def test_visual_warning_keeps_the_car_blink_interval(self):
-    current = state(BorderSignals(True, False, False, False, blink_interval_ms=400))
+  def test_blindspot_warning_keeps_its_fast_flicker_over_lamp_state(self):
+    current = state(BorderSignals(True, False, False, True, lamps=(True, False)))
+    self.assertIsNone(half_colors(current, 0.3)[0])  # 250 ms flicker is off, though the lamp is lit
+    self.assertEqual(half_colors(current, 0.1), (onroad_border.SIGNAL_YELLOW, onroad_border.BLINDSPOT_RED))
+
+  def test_compact_turn_signal_icons_follow_lamp_state(self):
+    drawn = []
+    with patch.object(onroad_border, 'draw_turn_signal', side_effect=lambda x, y, d: drawn.append(d)):
+      for signals, t in ((BorderSignals(True, False, False, False), 0.1), (BorderSignals(True, False, False, False), 0.5),
+                         (BorderSignals(True, False, False, False, lamps=(True, False)), 0.5),
+                         (BorderSignals(True, False, False, False, lamps=(False, False)), 0.1)):
+        drawn.append(t)
+        onroad_border.render_compact_turn_signals(replace(state(signals), alert=OnroadAlert(size=AlertSize.NONE)), t)
+    self.assertEqual(drawn, [0.1, -1, 0.5, 0.5, -1, 0.1])
+
+  def test_visual_warning_keeps_the_car_lamp_state(self):
+    current = state(BorderSignals(True, False, False, False, lamps=(True, False)))
     visual = visual_border_state(current, Signals(True, False, False, False, False, True, False))
-    self.assertEqual(visual.border_signals, BorderSignals(True, False, True, False, blink_interval_ms=400))
+    self.assertEqual(visual.border_signals, BorderSignals(True, False, True, False, lamps=(True, False)))
 
   def test_stale_or_invalid_car_clears_visual_signal(self):
     ui = vehicle_ui(self.enterContext(TemporaryDirectory()),
@@ -122,17 +135,29 @@ class TestOnroadBorder(unittest.TestCase):
     car.canValid = False
     self.assertIsNone(adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals)
 
-  def test_volvo_flexray_snapshot_uses_the_lamp_rate(self):
-    from opendbc.car.volvo.values import VolvoFlags
-    from openpilot.starpilot.ui.runtime_snapshot import VOLVO_FLEXRAY_BLINK_INTERVAL_MS
-    ui = vehicle_ui(self.enterContext(TemporaryDirectory()), brand='volvo', flags=int(VolvoFlags.FLEXRAY_BOX),
-                    carFingerprint="POLESTAR_2", pcmCruise=True)
+  def test_snapshot_takes_fresh_valid_lamp_state_only(self):
+    from types import SimpleNamespace as NS
+    ui = vehicle_ui(self.enterContext(TemporaryDirectory()), brand='volvo', carFingerprint="POLESTAR_2", pcmCruise=True)
     car = ui.sm['carState']
     car.canValid = True
     car.canTimeout = False
     car.leftBlinker = True
-    signals = RuntimeSnapshotAdapter(ui).build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals
-    self.assertEqual(signals.blink_interval_ms, VOLVO_FLEXRAY_BLINK_INTERVAL_MS)
+    car.rightBlinker = False
+    car.leftBlindspot = car.rightBlindspot = False
+    adapter = RuntimeSnapshotAdapter(ui)
+
+    def lamps():
+      return adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals.lamps
+
+    self.assertIsNone(lamps())  # no starpilotCarState: other cars keep the timer
+    ui.sm.put('starpilotCarState', NS(signalLampsValid=True, leftSignalLamp=True, rightSignalLamp=False))
+    self.assertEqual(lamps(), (True, False))
+    ui.sm.put('starpilotCarState', NS(signalLampsValid=True, leftSignalLamp=False, rightSignalLamp=False))
+    self.assertEqual(lamps(), (False, False))
+    ui.sm.put('starpilotCarState', NS(signalLampsValid=False, leftSignalLamp=True, rightSignalLamp=False))
+    self.assertIsNone(lamps())
+    ui.sm.put('starpilotCarState', NS(signalLampsValid=True, leftSignalLamp=True, rightSignalLamp=False), age_ns=250_000_000)
+    self.assertIsNone(lamps())  # stale
 
 
 @pytest.mark.parametrize('viewport', [None, (2880, 1080)])

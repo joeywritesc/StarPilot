@@ -6,12 +6,13 @@ opendbc/dbc/generator/flexray/_flexray_box.dbc.
 
 A FlexRay car supplies a FlexRayBoxConfig (which frames it reads, which it
 injects into) and uses:
-  - FlexRayBoxMonitor: heartbeat presence, FlexRay box resets, CMD_ACKs.
+  - FlexRayBoxMonitor: heartbeat presence, FlexRay box resets, CMD_ACKs, injected-frame echoes.
   - route_forwarded(): rewrites forwarded FlexRay frames to address = frame ID so
     a CANParser on the car's FlexRay DBC can decode them.
   - FlexRayBoxSession: the comma -> FlexRay box control traffic (host heartbeat,
-    SUBSCRIBE, injection channels, injector enable) and a one-time frame
-    inventory per FlexRay box session, checked against the config (check_inventory).
+    SUBSCRIBE, injection channels, injector enable), a one-time frame
+    inventory per FlexRay box session, checked against the config (check_inventory),
+    and a splice watchdog fed by note_payload().
 """
 from __future__ import annotations
 
@@ -78,6 +79,8 @@ RATE_SETTLE = 50           # no command for 0.5 s after a SET_DATA_RATE ACK whil
 RATE_RETRY_BACKOFF = 3000  # 30 s before asking again after the FlexRay box fell back
 RATE_MAX_ATTEMPTS = 3      # per FlexRay box session
 INVENTORY_MAX_PAGES = 100
+SPLICE_TIMEOUT = 100       # payloads submitted with the injector on and no injected frame echoed back for 1 s
+SPLICE_PAYLOAD_GAP = 10    # a longer gap between payloads ends a submission streak
 
 INVENTORY_LEN_CHANGED = 0x01
 INVENTORY_SOURCES = (SRC_VEHICLE, SRC_ECU)  # the sides the FlexRay box sees in MITM
@@ -310,6 +313,7 @@ class FlexRayBoxMonitor:
     self.resets = 0  # FlexRay box reboots seen (heartbeat counter discontinuity)
     self.acks: list[CmdAck] = []
     self.inventory_frames: list[tuple[int, list[InventoryEntry]]] = []
+    self.injected: dict[int, int] = {}  # frame_id -> injected frames the FlexRay box echoed back (source SRC_INJECTED)
 
   @property
   def present(self) -> bool:
@@ -337,6 +341,10 @@ class FlexRayBoxMonitor:
           inv = parse_inventory(bytes(dat))
           if inv is not None:
             self.inventory_frames.append(inv)
+        elif (address >> 17) & 0x3 == SRC_INJECTED:
+          fwd = decode_forward_id(address)
+          if fwd is not None:
+            self.injected[fwd[2]] = self.injected.get(fwd[2], 0) + 1
 
   def pop_acks(self) -> list[CmdAck]:
     acks, self.acks = self.acks, []
@@ -367,6 +375,11 @@ class FlexRayBoxSession:
   Once per FlexRay box session (again after a FlexRay box reset), INVENTORY_DELAY frames after the FlexRay box reports MITM with
   FlexRay on both sides, the session pages through GET_INVENTORY for both sides and checks the config against
   it. Problems are logged; a failed injection-target check keeps the injector off. Nothing else depends on it.
+
+  The car reports each mirrored payload it sends with note_payload(). If payloads keep going out for a channel
+  whose gate they pass, with the FlexRay box reporting the injector on, but no injected copy of that frame comes
+  back for SPLICE_TIMEOUT frames, the session logs an error (once until splices resume) and lists the frame ID in
+  splices_stalled. The FlexRay box echoes every frame it splices, so silence means nothing is being spliced.
   """
 
   def __init__(self, config: FlexRayBoxConfig):
@@ -390,6 +403,8 @@ class FlexRayBoxSession:
     self.inventory_partial: dict[int, dict[int, InventoryEntry]] = {}
     self.inventory: dict[int, dict[int, InventoryEntry]] | None = None
     self.inventory_check: InventoryCheck | None = None
+    self.splice_watch: dict[int, tuple[int, int, int]] = {}  # target_id -> (last payload frame, echo count, since frame)
+    self.splices_stalled: set[int] = set()
 
   @property
   def injection_allowed(self) -> bool:
@@ -435,6 +450,31 @@ class FlexRayBoxSession:
     carlog.warning("FlexRay box inventory: frame IDs per source %s", counts)
     for problem in self.inventory_check.problems:
       carlog.warning("FlexRay box inventory: %s", problem)
+
+  def note_payload(self, frame: int, monitor: FlexRayBoxMonitor, target_id: int, payload: bytes) -> None:
+    """The car sent a mirrored payload for target_id this frame; see the class docstring."""
+    channel = next((ch for ch in self.config.channels if ch.target_id == target_id), None)
+    hb = monitor.heartbeat
+    gated_out = (channel is not None and channel.gate_byte_offset is not None and
+                 (channel.gate_byte_offset >= len(payload) or
+                  payload[channel.gate_byte_offset] & channel.gate_mask != channel.gate_expect))
+    if channel is None or gated_out or hb is None or not hb.injector:
+      self.splice_watch.pop(target_id, None)  # not expected to be spliced
+      return
+    echoes = monitor.injected.get(target_id, 0)
+    last = self.splice_watch.get(target_id)
+    if last is None or frame - last[0] > SPLICE_PAYLOAD_GAP or echoes != last[1]:
+      if last is not None and echoes != last[1] and target_id in self.splices_stalled:
+        self.splices_stalled.discard(target_id)
+        carlog.warning("FlexRay box: splices of frame %d resumed", target_id)
+      self.splice_watch[target_id] = (frame, echoes, frame)
+      return
+    since = last[2]
+    self.splice_watch[target_id] = (frame, echoes, since)
+    if frame - since >= SPLICE_TIMEOUT and target_id not in self.splices_stalled:
+      self.splices_stalled.add(target_id)
+      carlog.error("FlexRay box: injector on and payloads sent for frame %d, but nothing spliced for %.1f s",
+                   target_id, (frame - since) / 100)
 
   def _send(self, frame: int, cmd: int, args: bytes) -> tuple[int, bytes, int]:
     self.seq = (self.seq + 1) & 0xFF

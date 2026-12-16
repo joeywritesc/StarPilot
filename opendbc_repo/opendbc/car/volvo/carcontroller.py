@@ -8,7 +8,7 @@ from opendbc.car.flexray_box import FlexRayBoxSession
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_steer_angle_limits
 from opendbc.car.volvo.helpers import LcaAuthorityEnvelope
-from opendbc.car.volvo.values import CAR, FLEXRAY_BOX_BUS, FLEXRAY_BOX_CONFIG, CarControllerParams, VolvoC1PlatformConfig, VolvoFlags
+from opendbc.car.volvo.values import CAR, FLEXRAY_ASDM, FLEXRAY_BOX_BUS, FLEXRAY_BOX_CONFIG, CarControllerParams, VolvoC1PlatformConfig, VolvoFlags
 from opendbc.car.volvo.volvocan import (create_asdm_message, create_c1_cancel, create_c1_pscm_message, create_c1_steering_control,
                                         create_lca_message,
                                         create_pscm_message, create_lca_3_message, create_lca_2_message, create_lca_4_message,
@@ -52,7 +52,9 @@ class CarController(CarControllerBase):
       # todo tgf 12/10/26: openpilotLongitudinalControl is off on this branch, so this copies the genuine request through
       accel = CC.actuators.accel if CC.longActive else CS.msg_asdm['ASDM_ACCEL_DECEL_REQUEST']
       accel = float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
-      sends.append(create_asdm_message(self.flexray_packer, CS.msg_asdm, accel, FLEXRAY_BOX_BUS))
+      msg = create_asdm_message(self.flexray_packer, CS.msg_asdm, accel, FLEXRAY_BOX_BUS)
+      self.flexray_box_session.note_payload(self.frame, CS.flexray_box_monitor, FLEXRAY_ASDM, msg[1])
+      sends.append(msg)
     return sends
 
   def _update_spa(self, CC, CS):

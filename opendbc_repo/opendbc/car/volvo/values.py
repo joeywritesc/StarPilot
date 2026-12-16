@@ -32,6 +32,7 @@ FLEXRAY_ASDM = 10
 FLEXRAY_VCU_STATUS_0E = 14
 FLEXRAY_SWM = 20
 FLEXRAY_VCU_STATUS_1C = 28
+FLEXRAY_LIGHTS = 30
 FLEXRAY_BOX_CONFIG = FlexRayBoxConfig(
   bus=FLEXRAY_BOX_BUS,
   routes=(
@@ -39,6 +40,7 @@ FLEXRAY_BOX_CONFIG = FlexRayBoxConfig(
     FlexRayRoute(FLEXRAY_VCU_STATUS_1C, cycle_mask=0x03, cycle_base=0, source=SRC_ECU),
     FlexRayRoute(FLEXRAY_ASDM, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
     FlexRayRoute(FLEXRAY_SWM, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
+    FlexRayRoute(FLEXRAY_LIGHTS, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
   ),
   channels=(
     InjectionChannel(FLEXRAY_ASDM, source_mask=SOURCE_MASK_FR2, direction=DIRECTION_TO_FR1, cycle_mask=0x03, cycle_base=0,

@@ -37,15 +37,16 @@ def flexray_box_interface(identity, alpha=False):
 
 def flexray(name, values, cycle, source=fb.SRC_ECU):
   _, data, _ = FLEXRAY.make_can_msg(name, FLEXRAY_BOX_BUS, values)
-  frame_id = {'VCU_STATUS_0E': 14, 'VCU_STATUS_1C': 28, 'ASDM': 10, 'SWM': 20}[name]
+  frame_id = {'VCU_STATUS_0E': 14, 'VCU_STATUS_1C': 28, 'ASDM': 10, 'SWM': 20, 'LIGHTS': 30}[name]
   return fb.forward_id(source, frame_id, cycle), data, FLEXRAY_BOX_BUS
 
 
 def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_frame=True, counter=None, blinker=None,
-                        pedal=None):
+                        pedal=None, lamps=None):
   """bus 0/2 as on any SPA car; bus 1 is the FlexRay box: a 10 Hz heartbeat and forwarded frames 14, 10 and 20 at 50 Hz.
   blinker: None = no SWM frame, else 'left', 'right' or '' (SWM present, no indication).
-  pedal: None = no VCU_STATUS_1C frame, else the accelerator pedal position in percent."""
+  pedal: None = no VCU_STATUS_1C frame, else the accelerator pedal position in percent.
+  lamps: None = no LIGHTS frame, else (left, right) turn signal lamp state."""
   result = [m for m in sources(identity, frame=frame) if m[2] != FLEXRAY_BOX_BUS]
   if heartbeat and frame % 10 == 0:
     result.append((fb.CANID_HEARTBEAT, fb.build_heartbeat((frame // 10) if counter is None else counter), FLEXRAY_BOX_BUS))
@@ -59,6 +60,9 @@ def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_
     if blinker is not None:
       result.append(flexray('SWM', {'LEFT_SIGNAL_ACTIVE': int(blinker == 'left'), 'RIGHT_SIGNAL_ACTIVE': int(blinker == 'right')},
                             cycle, source=fb.SRC_VEHICLE))
+    if lamps is not None:
+      result.append(flexray('LIGHTS', {'LEFT_SIGNAL_LAMP': int(lamps[0]), 'RIGHT_SIGNAL_LAMP': int(lamps[1])}, cycle,
+                            source=fb.SRC_VEHICLE))
   return result
 
 
@@ -211,6 +215,33 @@ def test_blinkers_from_flexray_swm():
   states, _ = run(ci, lib, car_control(), 10, start=100, blinker='left', heartbeat=False)
   states, _ = run(ci, lib, car_control(), 260, start=110, blinker='left', heartbeat=False)
   assert not states[-1].leftBlinker
+
+
+def test_signal_lamps_from_flexray_lights():
+  cp, ci = flexray_box_interface('POLESTAR_2')
+  lib = start_safety(cp)
+  run(ci, lib, car_control(), 50)
+  assert ci.CS.signal_lamps is None  # no LIGHTS frame yet
+  run(ci, lib, car_control(), 10, start=50, blinker='left', lamps=(True, False))
+  assert ci.CS.signal_lamps == (True, False)
+  # The lamp flashes while SWM holds the indication: leftBlinker follows SWM, not the lamp
+  states, _ = run(ci, lib, car_control(), 10, start=60, blinker='left', lamps=(False, False))
+  assert ci.CS.signal_lamps == (False, False) and states[-1].leftBlinker
+  run(ci, lib, car_control(), 10, start=70, blinker='', lamps=(True, True))
+  assert ci.CS.signal_lamps == (True, True)
+
+  # Stale LIGHTS or a missing FlexRay box: unknown, not latched
+  run(ci, lib, car_control(), 30, start=80, blinker='')
+  assert ci.CS.signal_lamps is None
+  run(ci, lib, car_control(), 10, start=110, lamps=(True, False))
+  assert ci.CS.signal_lamps == (True, False)
+  run(ci, lib, car_control(), 270, start=120, lamps=(True, False), heartbeat=False)
+  assert ci.CS.signal_lamps is None
+
+
+def test_lights_subscribed_on_the_vehicle_side():
+  from opendbc.car.volvo.values import FLEXRAY_BOX_CONFIG, FLEXRAY_LIGHTS
+  assert FLEXRAY_BOX_CONFIG.route_map[FLEXRAY_LIGHTS].source == fb.SRC_VEHICLE
 
 
 def test_gas_from_flexray_vcu_status_1c():

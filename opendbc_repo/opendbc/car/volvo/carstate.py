@@ -31,7 +31,8 @@ class CarState(CarStateBase):
     if self.flexray_box:
       self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
     self.msg_asdm = {}
-    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM"), FLEXRAY_FRAME_MAX_AGE)
+    self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM", "LIGHTS"), FLEXRAY_FRAME_MAX_AGE)
+    self.signal_lamps: tuple[bool, bool] | None = None # (left, right) turn signal lamp state
     self.gas_pressed_prev = False
     self.dispatch_lca_2_msg = False
     self.msg_pscm = {}
@@ -102,6 +103,9 @@ class CarState(CarStateBase):
       blinkers_valid = present and fresh["SWM"]
       ret.leftBlinker = blinkers_valid and cp_adas.vl["SWM"]["LEFT_SIGNAL_ACTIVE"] == 1
       ret.rightBlinker = blinkers_valid and cp_adas.vl["SWM"]["RIGHT_SIGNAL_ACTIVE"] == 1
+      lights = cp_adas.vl["LIGHTS"]
+      self.signal_lamps = ((bool(lights["LEFT_SIGNAL_LAMP"] == 1), bool(lights["RIGHT_SIGNAL_LAMP"] == 1))
+                           if present and fresh["LIGHTS"] else None)
     else:
       ret.gasPressed = can_parsers[Bus.pt].vl["ECM_1"]["ACCELERATOR_PEDAL_POS"] > 1.0  # percent
       ret.cruiseState.enabled = can_parsers[Bus.pt].vl["BUS1_CRUISE_CONTROL"]["CRUISE_CONTROL_SPA_ENABLED"] == 1 # inverted (0 = cruise on, 1 = cruise off)
@@ -229,6 +233,7 @@ class CarState(CarStateBase):
     if CP.flags & VolvoFlags.FLEXRAY_BOX:
       parsers[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [
         ("VCU_STATUS_0E", float('nan')), ("VCU_STATUS_1C", float('nan')), ("ASDM", float('nan')), ("SWM", float('nan')),
+        ("LIGHTS", float('nan')),
       ], FLEXRAY_BOX_BUS)
     else:
       parsers[Bus.pt] = CANParser(DBC[CP.carFingerprint][Bus.pt], [
