@@ -147,6 +147,7 @@ class Harness:
     # Simulated FlexRay box inventory: {source: [InventoryEntry]}; None = firmware without GET_INVENTORY
     self.inventory = GOOD_INVENTORY if inventory is None else inventory
     self.extra_frames = []  # delivered with the next step, e.g. injected-frame echoes
+    self.inventory_split = 0  # deliver a GET_INVENTORY reply's frames from this one on (ACK included) a step later
 
   def step(self, n=1):
     sends = self.sends
@@ -160,7 +161,10 @@ class Harness:
         self.counter = (self.counter + 1) & 0xF
       for address, dat, _ in sends:
         if address == fb.CANID_CMD and self.respond and dat[1] == fb.CMD_GET_INVENTORY:
-          frames += self._inventory_reply(dat)
+          reply = self._inventory_reply(dat)
+          split = self.inventory_split or len(reply)
+          frames += reply[:split]
+          self.extra_frames += reply[split:]
         elif address == fb.CANID_CMD and self.respond:
           frames.append((fb.CANID_CMD_ACK, bytes([dat[1], dat[2], self.ack_status]), BUS))
           if self.ack_status == fb.ACK_OK:
@@ -389,6 +393,25 @@ def test_session_takes_inventory_once_after_mitm_and_traffic():
   h.counter = 0  # FlexRay box reset: taken again
   h.step(fb.INVENTORY_DELAY + 50)
   assert len([c for c in h.cmds if c[1] == fb.CMD_GET_INVENTORY]) == 6
+
+
+def test_session_inventory_page_split_across_updates():
+  # Seen on a drive: 7 INVENTORY frames in one CAN read, the 8th and the ACK in the next
+  h = Harness(want_injector=True)
+  h.inventory_split = 7
+  h.step(fb.INVENTORY_DELAY + 100)
+  inv = h.session.inventory
+  assert inv is not None and len(inv[fb.SRC_VEHICLE]) == 41 and set(inv[fb.SRC_ECU]) == {14, 30}
+  assert h.session.inventory_check == fb.InventoryCheck((), True) and h.injector
+
+
+def test_session_inventory_ignores_frames_outside_a_get_inventory():
+  h = Harness()
+  h.step(50)
+  stray = (fb.CANID_INVENTORY, fb.build_inventory(fb.SRC_VEHICLE, [fb.InventoryEntry(999, 8, 0, ALL_CYCLES, 0)]), BUS)
+  h.extra_frames.append(stray)
+  h.step(fb.INVENTORY_DELAY + 100)
+  assert 999 not in h.session.inventory[fb.SRC_VEHICLE]
 
 
 def test_session_inventory_waits_for_mitm():

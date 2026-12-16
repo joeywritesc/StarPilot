@@ -19,8 +19,10 @@ FLEXRAY = CANPacker('volvo_flexray_generated')
 GENUINE_ASDM = {
   'ENABLE_BIT': 1, 'ENABLE_BIT_2': 1, 'ASDM_ACCEL_DECEL_REQUEST': -50 / 128, 'ASDM_ACCEL_DECEL_AUX_A': -40, 'PADDING': 1,
   'ASDM_ACCEL_DECEL_AUX_B': 60, 'FORWARDED_BYTES_1': 0x12345678, 'FORWARDED_BYTES_2': 0x0102030405AB, 'FORWARDED_BYTES_3': 0xA0B0C0D0E0F0,
-  'FORWARDED_BYTES_4': 0x5A5A5A, 'TAIL_COUNTER': 7,
+  'FORWARDED_BYTES_4': 0x78, 'TAIL_CHECKSUM': 156, 'FORWARDED_BYTES_5': 0x00, 'TAIL_COUNTER': 7,
 }
+# Genuine ASDM tail checksum (byte 29) for each tail counter (byte 31), with bytes 28/30 = 0x78/0x00 (route 00000052)
+ASDM_TAIL_CHECKSUMS = (104, 245, 79, 210, 38, 187, 1, 156, 244, 105, 211, 78, 186, 39, 157)
 
 
 def flexray_box_fingerprint():
@@ -291,10 +293,35 @@ def test_dev_injection_copies_genuine_asdm():
   _, genuine, _ = FLEXRAY.make_can_msg('ASDM', FLEXRAY_BOX_BUS, GENUINE_ASDM)
   for _, data, bus in asdm:
     assert bus == FLEXRAY_BOX_BUS and len(data) == 32
-    assert data[8:] == genuine[8:]  # everything the FlexRay box splices is the genuine frame, request included
+    # everything the FlexRay box splices is the genuine frame, request included, but for the next frame's tail counter
+    assert data[8:29] == genuine[8:29] and data[30] == genuine[30]
+    assert (data[31], data[29]) == (8, ASDM_TAIL_CHECKSUMS[8])
   # Nothing ACKs here, so the session keeps retrying SUBSCRIBE before configuring the channel
   # (the full sequence is covered in opendbc/car/tests/test_flexray_box.py).
   assert {m[1][1] for m in sent if m[0] == fb.CANID_CMD} == {fb.CMD_SUBSCRIBE}
+
+
+def test_asdm_tail_checksum_delta_matches_genuine_frames():
+  from opendbc.car.volvo.helpers import asdm_tail_checksum_delta
+  for a, crc_a in enumerate(ASDM_TAIL_CHECKSUMS):
+    for b, crc_b in enumerate(ASDM_TAIL_CHECKSUMS):
+      assert crc_a ^ asdm_tail_checksum_delta(a, b) == crc_b
+
+
+@pytest.mark.parametrize('counter', range(15))
+def test_asdm_payload_carries_the_next_tail_counter(counter):
+  from opendbc.car.volvo.volvocan import create_asdm_message
+  genuine = GENUINE_ASDM | {'TAIL_COUNTER': counter, 'TAIL_CHECKSUM': ASDM_TAIL_CHECKSUMS[counter]}
+  _, data, _ = create_asdm_message(FLEXRAY, genuine, 0.5, FLEXRAY_BOX_BUS)
+  following = (counter + 1) % 15  # 14 wraps to 0
+  assert (data[31], data[29]) == (following, ASDM_TAIL_CHECKSUMS[following])
+  assert (data[28], data[30]) == (0x78, 0x00)
+
+
+def test_asdm_payload_leaves_an_unexpected_tail_counter_alone():
+  from opendbc.car.volvo.volvocan import create_asdm_message
+  _, data, _ = create_asdm_message(FLEXRAY, GENUINE_ASDM | {'TAIL_COUNTER': 15, 'TAIL_CHECKSUM': 0x42}, 0.5, FLEXRAY_BOX_BUS)
+  assert (data[31], data[29]) == (15, 0x42)
 
 
 def test_dev_injection_needs_engagement():

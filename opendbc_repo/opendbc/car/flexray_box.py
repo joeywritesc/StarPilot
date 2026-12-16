@@ -390,6 +390,9 @@ class FlexRayBoxSession:
     self.retry_frame = 0
     self.resets_seen = 0
     self.ack_nanos = 0  # heartbeats older than the last ACK predate that command's effect
+    # INVENTORY frames for the GET_INVENTORY in flight. They come ahead of its ACK but can arrive in an earlier update
+    # (a page is up to 8 frames + the ACK, split across CAN reads when the link is busy), so they are kept until it.
+    self.inventory_rx: list[tuple[int, list[InventoryEntry]]] = []
     self._reset_state()
 
   def _reset_state(self) -> None:
@@ -477,6 +480,7 @@ class FlexRayBoxSession:
                    target_id, (frame - since) / 100)
 
   def _send(self, frame: int, cmd: int, args: bytes) -> tuple[int, bytes, int]:
+    self.inventory_rx = []
     self.seq = (self.seq + 1) & 0xFF
     self.pending = (cmd, self.seq, frame)
     return CANID_CMD, build_cmd(cmd, self.seq, args), self.config.bus
@@ -499,7 +503,7 @@ class FlexRayBoxSession:
       return self._inventory_command(frame, hb)
     return None
 
-  def _handle_ack(self, ack: CmdAck, frame: int, nanos: int, inventory_frames) -> None:
+  def _handle_ack(self, ack: CmdAck, frame: int, nanos: int) -> None:
     assert self.pending is not None
     cmd, seq, _ = self.pending
     if ack.cmd != cmd or ack.seq != seq:
@@ -517,7 +521,7 @@ class FlexRayBoxSession:
     elif cmd == CMD_CHANNEL_CONFIGURE:
       self.channels_configured += 1
     elif cmd == CMD_GET_INVENTORY:
-      self._inventory_page_done(ack, inventory_frames)
+      self._inventory_page_done(ack, self.inventory_rx)
     elif cmd == CMD_SET_DATA_RATE:
       self.rate_attempts += 1
       self.rate_retry_frame = frame + RATE_RETRY_BACKOFF
@@ -534,6 +538,8 @@ class FlexRayBoxSession:
       self._reset_state()
     acks = monitor.pop_acks()
     inventory_frames = monitor.pop_inventory_frames()
+    if self.pending is not None and self.pending[0] == CMD_GET_INVENTORY:
+      self.inventory_rx += inventory_frames
     if not monitor.present:
       self.pending = None
       self._reset_state()
@@ -541,7 +547,7 @@ class FlexRayBoxSession:
 
     for ack in acks:
       if self.pending is not None:
-        self._handle_ack(ack, frame, monitor.now_nanos, inventory_frames)
+        self._handle_ack(ack, frame, monitor.now_nanos)
     if self.pending is not None and frame - self.pending[2] >= CMD_ACK_TIMEOUT:
       self.pending = None
       self.retry_frame = frame + CMD_RETRY_BACKOFF

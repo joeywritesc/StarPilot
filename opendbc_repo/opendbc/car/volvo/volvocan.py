@@ -1,4 +1,5 @@
-from opendbc.car.volvo.helpers import (checksum_2_lca_2_message, checksum_1_pscm_related_message, checksum_lca_5_message)
+from opendbc.car.volvo.helpers import (ASDM_COUNTER_MOD, asdm_tail_checksum_delta, checksum_2_lca_2_message,
+                                       checksum_1_pscm_related_message, checksum_lca_5_message)
 
 ## C1
 def create_c1_pscm_message(packer, msg_pscm: dict):
@@ -108,6 +109,16 @@ def create_lca_4_message(packer, msg_lca_4: dict):
   return packer.make_can_msg('LCA_4', 2, values)
 
 def create_asdm_message(packer, msg_asdm: dict, accel: float, bus: int):
-  """ASDM (FlexRay 0x0A) - splices accel/decel into forwarded FlexRay frame"""
+  """ASDM (FlexRay 0x0A) - splices accel/decel into forwarded FlexRay frame
+
+  msg_asdm is the latest genuine frame; the FlexRay box splices this payload into the next one, so the tail counter
+  is advanced by one (wrapping at ASDM_COUNTER_MOD) with its checksum to match. A repeated counter set the dash's
+  "check emergency brake" warning (route 00000052).
+  """
   values = msg_asdm | {'ASDM_ACCEL_DECEL_REQUEST': accel}
+  counter = int(msg_asdm['TAIL_COUNTER'])
+  if 0 <= counter < ASDM_COUNTER_MOD:
+    next_counter = (counter + 1) % ASDM_COUNTER_MOD
+    values['TAIL_COUNTER'] = next_counter
+    values['TAIL_CHECKSUM'] = int(msg_asdm['TAIL_CHECKSUM']) ^ asdm_tail_checksum_delta(counter, next_counter)
   return packer.make_can_msg('ASDM', bus, values)
