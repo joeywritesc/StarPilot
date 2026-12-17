@@ -1,16 +1,11 @@
 from opendbc.car.volvo.values import CarControllerParams
 
-ASDM_COUNTER_MOD = 15  # the ASDM tail counter (byte 31) runs 0..14
+ASDM_COUNTER_MOD = 15
 
 
 def asdm_tail_checksum_delta(counter_from: int, counter_to: int) -> int:
-  """Change in the ASDM tail checksum (byte 29) when the tail counter goes counter_from -> counter_to.
-
-  The checksum is a CRC-8 (poly 0x1D, MSB first) over the counter followed by three bytes that stay constant. A CRC is
-  affine in its input, so the change depends only on which counter bits flip: (from ^ to) * x^32 mod the polynomial.
-  The constant bytes and the init/xorout are then not needed. Fitted on 9000 genuine frames (route 00000052).
-  """
-  crc = (counter_from ^ counter_to) & 0xFF
+  """Change in the ASDM tail checksum (byte 29) when the tail counter goes counter_from -> counter_to"""
+  crc = (counter_from ^ counter_to) & 0xFF # CRC-8 (poly 0x1D, MSB first)
   for _ in range(32):
     crc = ((crc << 1) ^ 0x1D) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
   return crc

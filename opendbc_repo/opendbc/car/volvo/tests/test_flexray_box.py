@@ -318,6 +318,13 @@ def test_asdm_payload_carries_the_next_tail_counter(counter):
   assert (data[28], data[30]) == (0x78, 0x00)
 
 
+def test_asdm_payload_forwards_the_tail_counter_high_nibble():
+  from opendbc.car.volvo.volvocan import create_asdm_message
+  genuine = GENUINE_ASDM | {'FORWARDED_BYTES_5': 0x05A, 'TAIL_COUNTER': 3, 'TAIL_CHECKSUM': ASDM_TAIL_CHECKSUMS[3]}
+  _, data, _ = create_asdm_message(FLEXRAY, genuine, 0.5, FLEXRAY_BOX_BUS)
+  assert (data[30], data[31]) == (0x05, 0xA4)  # the counter is only the low nibble of byte 31
+
+
 def test_asdm_payload_leaves_an_unexpected_tail_counter_alone():
   from opendbc.car.volvo.volvocan import create_asdm_message
   _, data, _ = create_asdm_message(FLEXRAY, GENUINE_ASDM | {'TAIL_COUNTER': 15, 'TAIL_CHECKSUM': 0x42}, 0.5, FLEXRAY_BOX_BUS)

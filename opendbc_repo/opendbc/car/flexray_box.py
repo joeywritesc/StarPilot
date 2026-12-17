@@ -390,9 +390,7 @@ class FlexRayBoxSession:
     self.retry_frame = 0
     self.resets_seen = 0
     self.ack_nanos = 0  # heartbeats older than the last ACK predate that command's effect
-    # INVENTORY frames for the GET_INVENTORY in flight. They come ahead of its ACK but can arrive in an earlier update
-    # (a page is up to 8 frames + the ACK, split across CAN reads when the link is busy), so they are kept until it.
-    self.inventory_rx: list[tuple[int, list[InventoryEntry]]] = []
+    self.inventory_rx: list[tuple[int, list[InventoryEntry]]] = [] # inventory can be split across multiple messages
     self._reset_state()
 
   def _reset_state(self) -> None:
