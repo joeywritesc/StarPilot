@@ -31,6 +31,7 @@ class CarState(CarStateBase):
     if self.flexray_box:
       self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
     self.msg_asdm = {}
+    self.asdm_received = False  # a genuine ASDM frame arrived in this update
     self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM", "LIGHTS"), FLEXRAY_FRAME_MAX_AGE)
     self.signal_lamps: tuple[bool, bool] | None = None # (left, right) turn signal lamp state
     self.gas_pressed_prev = False
@@ -100,6 +101,7 @@ class CarState(CarStateBase):
       ret.cruiseState.enabled = present and fresh["VCU_STATUS_0E"] and cp_adas.vl["VCU_STATUS_0E"]["CRUISE_ENABLED"] == 1
       # todo tgf 12/10/26: copy-forward source for dev injection
       self.msg_asdm = dict(cp_adas.vl["ASDM"]) if fresh["ASDM"] else {}
+      self.asdm_received = self.flexray_frame_age["ASDM"] == 0
       blinkers_valid = present and fresh["SWM"]
       ret.leftBlinker = blinkers_valid and cp_adas.vl["SWM"]["LEFT_SIGNAL_ACTIVE"] == 1
       ret.rightBlinker = blinkers_valid and cp_adas.vl["SWM"]["RIGHT_SIGNAL_ACTIVE"] == 1

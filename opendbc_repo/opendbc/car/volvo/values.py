@@ -85,7 +85,6 @@ class CarControllerParams:
 
   ASDM_ACCEL_MIN = -3.5  # m/s^2
   ASDM_ACCEL_MAX = 2.0   # m/s^2
-  ASDM_STEP = 2  # 50 Hz
 
   RACK_ECHO_GRACE_FRAMES = 50    # 0.5 s after openpilot starts steering (20-80 ms observed)
   RACK_ECHO_REFUSED_FRAMES = 20  # 0.2 s of echo 0 after the grace period

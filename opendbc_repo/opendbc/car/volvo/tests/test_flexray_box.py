@@ -44,11 +44,12 @@ def flexray(name, values, cycle, source=fb.SRC_ECU):
 
 
 def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_frame=True, counter=None, blinker=None,
-                        pedal=None, lamps=None):
+                        pedal=None, lamps=None, asdm_step=2):
   """bus 0/2 as on any SPA car; bus 1 is the FlexRay box: a 10 Hz heartbeat and forwarded frames 14, 10 and 20 at 50 Hz.
   blinker: None = no SWM frame, else 'left', 'right' or '' (SWM present, no indication).
   pedal: None = no VCU_STATUS_1C frame, else the accelerator pedal position in percent.
-  lamps: None = no LIGHTS frame, else (left, right) turn signal lamp state."""
+  lamps: None = no LIGHTS frame, else (left, right) turn signal lamp state.
+  asdm_step: forward ASDM every this many frames (its own clock, independent of the others)."""
   result = [m for m in sources(identity, frame=frame) if m[2] != FLEXRAY_BOX_BUS]
   if heartbeat and frame % 10 == 0:
     result.append((fb.CANID_HEARTBEAT, fb.build_heartbeat((frame // 10) if counter is None else counter), FLEXRAY_BOX_BUS))
@@ -58,7 +59,10 @@ def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_
       result.append(flexray('VCU_STATUS_0E', {'CRUISE_ENABLED': int(cruise)}, cycle))
     if pedal is not None:
       result.append(flexray('VCU_STATUS_1C', {'ACCEL_PEDAL': pedal}, cycle))
-    result.append(flexray('ASDM', GENUINE_ASDM, cycle))
+  if frame % asdm_step == 0:
+    result.append(flexray('ASDM', GENUINE_ASDM, (frame * 4) % 64))  # cycle % 4 == 0, as subscribed
+  if frame % 2 == 0:
+    cycle = (frame * 2) % 64
     if blinker is not None:
       result.append(flexray('SWM', {'LEFT_SIGNAL_ACTIVE': int(blinker == 'left'), 'RIGHT_SIGNAL_ACTIVE': int(blinker == 'right')},
                             cycle, source=fb.SRC_VEHICLE))
@@ -329,6 +333,19 @@ def test_asdm_payload_leaves_an_unexpected_tail_counter_alone():
   from opendbc.car.volvo.volvocan import create_asdm_message
   _, data, _ = create_asdm_message(FLEXRAY, GENUINE_ASDM | {'TAIL_COUNTER': 15, 'TAIL_CHECKSUM': 0x42}, 0.5, FLEXRAY_BOX_BUS)
   assert (data[31], data[29]) == (15, 0x42)
+
+
+@pytest.mark.parametrize('asdm_step', (1, 3, 5))
+def test_dev_injection_sends_one_payload_per_genuine_asdm_frame(asdm_step):
+  cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
+  lib = start_safety(cp)
+  run(ci, lib, car_control(enabled=False), 20, asdm_step=asdm_step)
+  sent_frames = []
+  for frame in range(20, 320):
+    _, sent = run(ci, lib, car_control(), 1, start=frame, asdm_step=asdm_step)
+    if any(m[0] == 0x0A for m in sent):
+      sent_frames.append(frame)
+  assert sent_frames == [f for f in range(20, 320) if f % asdm_step == 0]  # in the update the frame arrived, never twice
 
 
 def test_dev_injection_needs_engagement():
