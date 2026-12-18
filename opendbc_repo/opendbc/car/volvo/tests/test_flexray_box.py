@@ -18,8 +18,9 @@ from opendbc.safety.tests.libsafety import libsafety_py
 FLEXRAY = CANPacker('volvo_flexray_generated')
 GENUINE_ASDM = {
   'ENABLE_BIT': 1, 'ENABLE_BIT_2': 1, 'ASDM_ACCEL_DECEL_REQUEST': -50 / 128, 'ASDM_ACCEL_DECEL_AUX_A': -40, 'PADDING': 1,
-  'ASDM_ACCEL_DECEL_AUX_B': 60, 'FORWARDED_BYTES_1': 0x12345678, 'FORWARDED_BYTES_2': 0x0102030405AB, 'FORWARDED_BYTES_3': 0xA0B0C0D0E0F0,
-  'FORWARDED_BYTES_4': 0x78, 'TAIL_CHECKSUM': 156, 'FORWARDED_BYTES_5': 0x00, 'TAIL_COUNTER': 7,
+  'ASDM_ACCEL_DECEL_AUX_B': 60, 'FORWARDED_BYTES_1': 0x540000 | 0x4321, 'FORWARDED_BYTES_2': 0x0, 'FORWARDED_BYTES_3': 0x1_2345_6789,
+  'FORWARDED_BYTES_4': 0x12345678, 'FORWARDED_BYTES_5': 0x0102030405AB, 'FORWARDED_BYTES_6': 0xA0B0C0D0E0F0,
+  'FORWARDED_BYTES_7': 0x78, 'TAIL_CHECKSUM': 156, 'FORWARDED_BYTES_8': 0x00, 'TAIL_COUNTER': 7,
 }
 # Genuine ASDM tail checksum (byte 29) for each tail counter (byte 31), with bytes 28/30 = 0x78/0x00 (route 00000052)
 ASDM_TAIL_CHECKSUMS = (104, 245, 79, 210, 38, 187, 1, 156, 244, 105, 211, 78, 186, 39, 157)
@@ -305,6 +306,19 @@ def test_dev_injection_copies_genuine_asdm():
   assert {m[1][1] for m in sent if m[0] == fb.CANID_CMD} == {fb.CMD_SUBSCRIBE}
 
 
+@pytest.mark.parametrize('seed', range(5))
+def test_asdm_dbc_covers_every_payload_bit(seed):
+  # The FlexRay box sends the whole frame from the comma's payload: a bit the DBC doesn't cover would go out as 0
+  import random
+  from opendbc.can import CANParser
+  rng = random.Random(seed)
+  raw = bytes(rng.randrange(256) for _ in range(32)) if seed else bytes([0xFF] * 32)
+  cp = CANParser('volvo_flexray_generated', [('ASDM', float('nan'))], FLEXRAY_BOX_BUS)
+  cp.update([(1, [(10, raw, FLEXRAY_BOX_BUS)])])
+  _, packed, _ = FLEXRAY.make_can_msg('ASDM', FLEXRAY_BOX_BUS, dict(cp.vl['ASDM']))
+  assert packed == raw
+
+
 def test_asdm_tail_checksum_delta_matches_genuine_frames():
   from opendbc.car.volvo.helpers import asdm_tail_checksum_delta
   for a, crc_a in enumerate(ASDM_TAIL_CHECKSUMS):
@@ -324,7 +338,7 @@ def test_asdm_payload_carries_the_next_tail_counter(counter):
 
 def test_asdm_payload_forwards_the_tail_counter_high_nibble():
   from opendbc.car.volvo.volvocan import create_asdm_message
-  genuine = GENUINE_ASDM | {'FORWARDED_BYTES_5': 0x05A, 'TAIL_COUNTER': 3, 'TAIL_CHECKSUM': ASDM_TAIL_CHECKSUMS[3]}
+  genuine = GENUINE_ASDM | {'FORWARDED_BYTES_8': 0x05A, 'TAIL_COUNTER': 3, 'TAIL_CHECKSUM': ASDM_TAIL_CHECKSUMS[3]}
   _, data, _ = create_asdm_message(FLEXRAY, genuine, 0.5, FLEXRAY_BOX_BUS)
   assert (data[30], data[31]) == (0x05, 0xA4)  # the counter is only the low nibble of byte 31
 

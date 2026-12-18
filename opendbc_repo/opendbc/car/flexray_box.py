@@ -46,7 +46,7 @@ ACK_UNKNOWN_CMD = 3
 SUB_MODE_REPLACE = 2
 SUB_MAX_ENTRIES = 14  # per SUBSCRIBE message
 
-CHANNEL_SCHEMA_V1 = 0x10
+CHANNEL_SCHEMA_V2 = 0x20  # adjacency trigger (FlexRay box fw 0.3)
 
 DATA_RATE_2M = 0  # the FlexRay box's boot rate and the panda default
 DATA_RATE_5M = 1
@@ -206,8 +206,10 @@ class FlexRayRoute:
 
 @dataclass(frozen=True)
 class InjectionChannel:
-  """CHANNEL_CONFIGURE: where the FlexRay box splices our mirrored payload for target_id."""
+  """CHANNEL_CONFIGURE: the FlexRay box sends our mirrored payload as the whole target_id frame, armed at the end of
+  trigger_id (the frame in the slot before it, same cycle), in place of the genuine one relayed from source_mask's side."""
   target_id: int
+  trigger_id: int
   source_mask: int
   direction: int
   cycle_mask: int
@@ -226,9 +228,9 @@ class InjectionChannel:
 
   def args(self) -> bytes:
     gate = self.gate_byte_offset is not None
-    fields = struct.pack("<HBBBBBBBB", self.target_id, self.source_mask, self.direction, self.cycle_mask, self.cycle_base,
-                         int(gate), self.gate_byte_offset or 0, self.gate_mask, self.gate_expect)
-    return bytes([CHANNEL_SCHEMA_V1, len(fields)]) + fields
+    fields = struct.pack("<HHBBBBBBBB", self.target_id, self.trigger_id, self.source_mask, self.direction, self.cycle_mask,
+                         self.cycle_base, int(gate), self.gate_byte_offset or 0, self.gate_mask, self.gate_expect)
+    return bytes([CHANNEL_SCHEMA_V2, len(fields)]) + fields
 
 
 @dataclass(frozen=True)
@@ -278,6 +280,19 @@ def check_inventory(config: FlexRayBoxConfig, inventory: dict[int, dict[int, Inv
       injection_ok = False
     elif entry.data_cycles & wanted != wanted:
       problems.append(f"injection target {ch.target_id}: no data in cycles {wanted & ~entry.data_cycles:#x}")
+      injection_ok = False
+    # The trigger must end in every injected cycle (a null frame counts), in an earlier slot, with nothing arriving from
+    # the target's side in between: the FlexRay box sends the injected frame in place of the next frame from that side.
+    sent = {s: {fid: e.data_cycles | e.null_cycles for fid, e in inventory.get(s, {}).items()} for s in INVENTORY_SOURCES}
+    if ch.trigger_id >= ch.target_id:
+      problems.append(f"injection target {ch.target_id}: trigger {ch.trigger_id} is not in an earlier slot")
+      injection_ok = False
+    elif not any(cycles.get(ch.trigger_id, 0) & wanted == wanted for cycles in sent.values()):
+      problems.append(f"injection target {ch.target_id}: trigger {ch.trigger_id} not seen in every injected cycle")
+      injection_ok = False
+    between = sorted(fid for fid, cycles in sent.get(ch.source, {}).items() if ch.trigger_id < fid < ch.target_id and cycles & wanted)
+    if between:
+      problems.append(f"injection target {ch.target_id}: frames {between} come between trigger {ch.trigger_id} and it")
       injection_ok = False
   return InventoryCheck(tuple(problems), injection_ok)
 

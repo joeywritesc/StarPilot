@@ -29,6 +29,7 @@ class VolvoFlags(IntFlag):
 
 FLEXRAY_BOX_BUS = 1
 FLEXRAY_ASDM = 10
+FLEXRAY_ASDM_TRIGGER = 8  # vehicle side, the last frame before ASDM in every cycle (slot 9 is empty)
 FLEXRAY_VCU_STATUS_0E = 14
 FLEXRAY_SWM = 20
 FLEXRAY_VCU_STATUS_1C = 28
@@ -43,7 +44,7 @@ FLEXRAY_BOX_CONFIG = FlexRayBoxConfig(
     FlexRayRoute(FLEXRAY_LIGHTS, cycle_mask=0x03, cycle_base=0, source=SRC_VEHICLE),
   ),
   channels=(
-    InjectionChannel(FLEXRAY_ASDM, source_mask=SOURCE_MASK_FR2, direction=DIRECTION_TO_FR1, cycle_mask=0x03, cycle_base=0,
+    InjectionChannel(FLEXRAY_ASDM, FLEXRAY_ASDM_TRIGGER, source_mask=SOURCE_MASK_FR2, direction=DIRECTION_TO_FR1, cycle_mask=0x03, cycle_base=0,
                      gate_byte_offset=0, gate_mask=0x80, gate_expect=0x80),
   ),
   data_rate=DATA_RATE_5M,

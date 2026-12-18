@@ -11,7 +11,8 @@ BUS = 1
 CONFIG = fb.FlexRayBoxConfig(
   bus=BUS,
   routes=(fb.FlexRayRoute(14, 0x03, 0, source=fb.SRC_ECU), fb.FlexRayRoute(10, 0x03, 0)),
-  channels=(fb.InjectionChannel(10, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 0, gate_byte_offset=0, gate_mask=0x80, gate_expect=0x80),),
+  channels=(fb.InjectionChannel(10, 8, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 0, gate_byte_offset=0, gate_mask=0x80,
+                                gate_expect=0x80),),
 )
 SEC = 1_000_000_000
 
@@ -80,10 +81,10 @@ def test_config_limits_and_subscribe_args():
     fb.FlexRayBoxConfig(bus=BUS, routes=tuple(fb.FlexRayRoute(i) for i in range(15)))
 
 
-def test_channel_args_match_schema_v1():
+def test_channel_args_match_schema_v2():
   args = CONFIG.channels[0].args()
-  assert args == bytes([0x10, 10]) + struct.pack("<HBBBBBBBB", 10, 0x04, 0, 3, 0, 1, 0, 0x80, 0x80)
-  assert fb.InjectionChannel(10, 0x08, 1, 0, 0).args()[2 + 6] == 0  # gate disabled
+  assert args == bytes([0x20, 12]) + struct.pack("<HHBBBBBBBB", 10, 8, 0x04, 0, 3, 0, 1, 0, 0x80, 0x80)
+  assert fb.InjectionChannel(10, 8, 0x08, 1, 0, 0).args()[2 + 8] == 0  # gate disabled
 
 
 def test_build_cmd():
@@ -202,7 +203,8 @@ class Harness:
 
 ALL_CYCLES = (1 << 64) - 1
 GOOD_INVENTORY = {
-  fb.SRC_VEHICLE: [fb.InventoryEntry(10, 16, 0, fb.cycle_set(0x03, 0) | fb.cycle_set(0x03, 1), 0)] +
+  fb.SRC_VEHICLE: [fb.InventoryEntry(8, 16, 0, fb.cycle_set(0x03, 0), ALL_CYCLES & ~fb.cycle_set(0x03, 0)),  # trigger
+                   fb.InventoryEntry(10, 16, 0, fb.cycle_set(0x03, 0) | fb.cycle_set(0x03, 1), 0)] +
                   [fb.InventoryEntry(fid, 8, 0, ALL_CYCLES, 0) for fid in range(100, 140)],  # pages on the vehicle side
   fb.SRC_ECU: [fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(30, 16, 0, fb.cycle_set(1, 0), fb.cycle_set(1, 1))],
 }
@@ -382,10 +384,10 @@ def test_session_takes_inventory_once_after_mitm_and_traffic():
   assert fb.CMD_GET_INVENTORY not in h.cmd_codes()
   h.step(50)
   inv_cmds = [c for c in h.cmds if c[1] == fb.CMD_GET_INVENTORY]
-  # vehicle side: 41 IDs = 24 + 17 (two pages), then the ECU side in one
-  assert [(c[4], struct.unpack_from("<H", c, 5)[0]) for c in inv_cmds] == [(0, 0), (0, 123), (1, 0)]
+  # vehicle side: 42 IDs = 24 + 18 (two pages), then the ECU side in one
+  assert [(c[4], struct.unpack_from("<H", c, 5)[0]) for c in inv_cmds] == [(0, 0), (0, 122), (1, 0)]
   inv = h.session.inventory
-  assert inv is not None and len(inv[fb.SRC_VEHICLE]) == 41 and set(inv[fb.SRC_ECU]) == {14, 30}
+  assert inv is not None and len(inv[fb.SRC_VEHICLE]) == 42 and set(inv[fb.SRC_ECU]) == {14, 30}
   assert h.session.inventory_check == fb.InventoryCheck((), True)
   h.step(1000)
   assert len([c for c in h.cmds if c[1] == fb.CMD_GET_INVENTORY]) == 3  # never on a timer
@@ -401,7 +403,7 @@ def test_session_inventory_page_split_across_updates():
   h.inventory_split = 7
   h.step(fb.INVENTORY_DELAY + 100)
   inv = h.session.inventory
-  assert inv is not None and len(inv[fb.SRC_VEHICLE]) == 41 and set(inv[fb.SRC_ECU]) == {14, 30}
+  assert inv is not None and len(inv[fb.SRC_VEHICLE]) == 42 and set(inv[fb.SRC_ECU]) == {14, 30}
   assert h.session.inventory_check == fb.InventoryCheck((), True) and h.injector
 
 
@@ -440,15 +442,19 @@ def test_session_inventory_retries_a_lost_page():
   assert h.session.inventory_check == fb.InventoryCheck((), True)
 
 
+TRIGGER_8 = fb.InventoryEntry(8, 16, 0, ALL_CYCLES, 0)
+
+
 def as_inventory(by_source):
   return {src: {e.frame_id: e for e in entries} for src, entries in by_source.items()}
 
 
 @pytest.mark.parametrize('inventory, problem', [
-  ({fb.SRC_VEHICLE: [fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)]}, "route 14: not received on source (1,)"),
-  ({fb.SRC_VEHICLE: [fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0)]},
+  ({fb.SRC_VEHICLE: [TRIGGER_8, fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)]}, "route 14: not received on source (1,)"),
+  ({fb.SRC_VEHICLE: [TRIGGER_8, fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0)]},
    "route 14: not received on source (1,) (seen on [0])"),
-  ({fb.SRC_VEHICLE: [fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)], fb.SRC_ECU: [fb.InventoryEntry(14, 16, 0, fb.cycle_set(1, 1), ALL_CYCLES)]},
+  ({fb.SRC_VEHICLE: [TRIGGER_8, fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)],
+    fb.SRC_ECU: [fb.InventoryEntry(14, 16, 0, fb.cycle_set(1, 1), ALL_CYCLES)]},
    "route 14: no data in the subscribed cycles (mask 0x3 base 0)"),
 ])
 def test_inventory_route_problems(inventory, problem):
@@ -461,7 +467,8 @@ def test_inventory_route_problems(inventory, problem):
   [fb.InventoryEntry(10, 16, 0, fb.cycle_set(0x07, 0), 0)],  # data in only half the spliced cycles
 ])
 def test_injection_target_problems_keep_the_injector_off(vehicle):
-  inventory = {fb.SRC_VEHICLE: vehicle, fb.SRC_ECU: [fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)]}
+  inventory = {fb.SRC_VEHICLE: [fb.InventoryEntry(8, 16, 0, ALL_CYCLES, 0)] + vehicle,
+               fb.SRC_ECU: [fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)]}
   assert not fb.check_inventory(CONFIG, as_inventory(inventory)).injection_ok
   h = Harness(want_injector=True, inventory=inventory)
   h.step(100)
@@ -469,6 +476,38 @@ def test_injection_target_problems_keep_the_injector_off(vehicle):
   h.step(fb.INVENTORY_DELAY + 50)
   assert not h.session.injection_allowed and not h.injector
   assert h.cmd_codes()[-1] == fb.CMD_INJECTOR_ENABLE and h.cmds[-1][4] == 0
+
+
+TARGET_10 = fb.InventoryEntry(10, 16, 0, ALL_CYCLES, 0)
+ECU_14 = fb.InventoryEntry(14, 16, 0, ALL_CYCLES, 0)
+
+
+@pytest.mark.parametrize('vehicle, ecu, problem', [
+  ([TARGET_10], [ECU_14], 'injection target 10: trigger 8 not seen in every injected cycle'),
+  ([fb.InventoryEntry(8, 16, 0, fb.cycle_set(0x07, 4), 0), TARGET_10], [ECU_14],
+   'injection target 10: trigger 8 not seen in every injected cycle'),
+  ([fb.InventoryEntry(8, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(9, 16, 0, 0, fb.cycle_set(0x03, 0)), TARGET_10], [ECU_14],
+   'injection target 10: frames [9] come between trigger 8 and it'),
+])
+def test_injection_trigger_problems_keep_the_injector_off(vehicle, ecu, problem):
+  check = fb.check_inventory(CONFIG, as_inventory({fb.SRC_VEHICLE: vehicle, fb.SRC_ECU: ecu}))
+  assert problem in check.problems and not check.injection_ok
+
+
+def test_injection_trigger_on_either_side_or_with_null_frames():
+  # A trigger in null frames, or from the other side, still ends in the slot before; a frame between on the other side
+  # doesn't matter (the FlexRay box only injects in place of a frame from the target's side)
+  for vehicle, ecu in (([fb.InventoryEntry(8, 16, 0, 0, ALL_CYCLES), TARGET_10], [ECU_14]),
+                       ([TARGET_10], [fb.InventoryEntry(8, 16, 0, ALL_CYCLES, 0), fb.InventoryEntry(9, 16, 0, ALL_CYCLES, 0), ECU_14])):
+    check = fb.check_inventory(CONFIG, as_inventory({fb.SRC_VEHICLE: vehicle, fb.SRC_ECU: ecu}))
+    assert check.injection_ok, check.problems
+
+
+def test_injection_trigger_must_come_first():
+  config = dataclasses.replace(CONFIG, channels=(dataclasses.replace(CONFIG.channels[0], trigger_id=12),))
+  inventory = {fb.SRC_VEHICLE: [TARGET_10, fb.InventoryEntry(12, 16, 0, ALL_CYCLES, 0)], fb.SRC_ECU: [ECU_14]}
+  check = fb.check_inventory(config, as_inventory(inventory))
+  assert 'injection target 10: trigger 12 is not in an earlier slot' in check.problems and not check.injection_ok
 
 
 CONFIG_5M = dataclasses.replace(CONFIG, data_rate=fb.DATA_RATE_5M)
