@@ -116,6 +116,18 @@ def native_observation(native, *, latched, panda_ready, restricted, now_ns, pend
   return pending_since_ns, False, now_ns - pending_since_ns >= 200_000_000
 
 
+CANCEL_ECHO_GRACE_NS = 50_000_000
+
+
+def cancel_echo_pending(cp, state, native, *, withdrawn_since_ns, now_ns):
+  """A fresh native lateral withdrawal while carState still shows lateral available: the driver's cancel
+  that carState hasn't caught up with yet, not lost authority. panda already stopped steering."""
+  return bool(qualified(cp, marked_only=True) and state is not None and state.canValid and not state.canTimeout and
+    state.cruiseState.available and
+    native is not None and native.requestedLateral and not native.lateralAllowed and
+    0 < withdrawn_since_ns <= now_ns < withdrawn_since_ns + CANCEL_ECHO_GRACE_NS)
+
+
 class VolvoEucdCardIntent(AolCardIntent):
   observe_stock_engagement = True
 

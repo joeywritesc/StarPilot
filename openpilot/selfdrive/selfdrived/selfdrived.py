@@ -2526,9 +2526,19 @@ class SelfdriveD:
         (expected_stopped_lateral_denial(self.CP, CS, native, sm=self.sm,
           axis_session_id=self.aol_session_id, now_ns=now_ns) or
          mazda_stopped_denial(self.CP, CS, native, sm=self.sm, axis_session_id=self.aol_session_id, now_ns=now_ns)))
+      from openpilot.starpilot.car.volvo.aol import cancel_echo_pending
+      native_lateral_withdrawn = bool(native is not None and native.requestedLateral and not native.lateralAllowed)
+      self.aol_native_lateral_withdrawn_ns = ((getattr(self, 'aol_native_lateral_withdrawn_ns', 0) or now_ns)
+                                              if native_lateral_withdrawn else 0)
+      volvo_cancel_echo = bool(source_current and cancel_echo_pending(self.CP, CS, native,
+        withdrawn_since_ns=self.aol_native_lateral_withdrawn_ns, now_ns=now_ns))
+      # While the cancel echo is pending lateral reads inactive; remember it was steering so a withdrawal
+      # that outlasts the grace is still lost authority.
+      lateral_was_active = bool(previous.lateral_active or
+        native_lateral_withdrawn and getattr(self, 'aol_cancel_echo_steering', False))
       lost_permission = bool(lost_honda_lateral_grant or native is not None and not driver_override and (
-        previous.lateral_active and requested.desired_lateral and native.requestedLateral and
-        not native.lateralAllowed and not stopped_lateral_withdrawal and
+        lateral_was_active and requested.desired_lateral and native.requestedLateral and
+        not native.lateralAllowed and not stopped_lateral_withdrawal and not volvo_cancel_echo and
         not CS.steeringPressed and not self.events.contains(ET.OVERRIDE_LATERAL) or
         previous.longitudinal_active and requested.desired_longitudinal and native.requestedLongitudinal and
         not native.longitudinalAllowed and not ordinary_long_withdrawal and
@@ -2536,6 +2546,7 @@ class SelfdriveD:
       from openpilot.starpilot.car.tesla.aol import long_denial_expired as preap_long_denial_expired
       lost_permission = bool(lost_permission or preap_long_denial_expired(self, self.CP, native, requested, enabled=self.enabled,
         driver_override=driver_override or self.events.contains(ET.OVERRIDE_LONGITUDINAL), now_ns=now_ns))
+      self.aol_cancel_echo_steering = bool(volvo_cancel_echo and lateral_was_active)
       if not hasattr(self, 'aol_transport_pause'):
         self.aol_transport_pause = TransportPause(self.CP, self.aol_session_id)
       current_cp_identity = (self._startup_cp_identity if self.CP is getattr(self, '_startup_cp', None) else cp_identity(self.CP))
