@@ -12,6 +12,37 @@ SPEED_TO_MS = 0.003977 # Must match VOLVO_SPEED_TO_MS in opendbc/safety/modes/vo
 STEERING_PRESSED_THRESHOLD = 2
 RELAYED_MAIN = ('LCA', 'LCA_2', 'LCA_3', 'LCA_4', 'LCA_5')
 RELAYED_PARTY = ('PSCM', 'PSCM_RELATED')
+CMA_AOL_TAP_WINDOW_FRAMES = 50  # 0.5 s at 100 Hz, must match VOLVO_CMA_AOL_TAP_WINDOW_US in volvo_cma_aol.h
+
+
+class CmaAolTap:
+  """Polestar 2 AOL arm, the host twin of volvo_cma_aol.h: engage ACC, then cancel within 0.5 s.
+  The next cruise edge or Park disarms. The first cruise value only sets the baseline."""
+
+  def __init__(self):
+    self.armed = False
+    self.frame = 0
+    self.prev = None
+    self.tap_frame = None
+
+  def update(self, cruise_enabled: bool, park: bool) -> bool:
+    self.frame += 1
+    rising = self.prev is not None and cruise_enabled and not self.prev
+    falling = self.prev is not None and not cruise_enabled and self.prev
+    if self.armed:
+      if rising or falling:
+        self.armed = False
+        self.tap_frame = None
+    elif rising:
+      self.tap_frame = self.frame
+    elif falling:
+      self.armed = self.tap_frame is not None and self.frame - self.tap_frame <= CMA_AOL_TAP_WINDOW_FRAMES
+      self.tap_frame = None
+    if park:
+      self.armed = False
+      self.tap_frame = None
+    self.prev = cruise_enabled
+    return self.armed
 
 
 def frames_since_last_update(cp: CANParser, name: str) -> list[dict[str, float]]:
@@ -39,6 +70,8 @@ class CarState(CarStateBase):
     self.stock_frames: dict[str, list[dict[str, float]]] = {name: [] for name in RELAYED_MAIN + RELAYED_PARTY}
     self.lat_commanding = False
     self.rack_monitor = RackAcceptanceMonitor()
+    self.cma_aol_tap = CmaAolTap()
+    self.cma_aol_armed = False  # read by the StarPilot AOL intent (observe_vehicle_state)
     self.c1_msg_pscm = {}
     self.c1_lka_torque = 0
     self.c1_button_states = {
@@ -98,6 +131,8 @@ class CarState(CarStateBase):
       ret.gearShifter = GearShifter.drive
     elif gearPosition == 4: # B mode
       ret.gearShifter = GearShifter.drive
+
+    self.cma_aol_armed = self.cma_aol_tap.update(bool(cruise_raw), gearPosition == 0)
 
     ret.leftBlinker = False # TODO FlexRay
     ret.rightBlinker = False # TODO FlexRay
