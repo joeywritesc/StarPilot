@@ -15,9 +15,10 @@ MISMATCH = log.OnroadEvent.EventName.controlsMismatch
 SPA = ('POLESTAR_2',)  # this branch admits only the Polestar 2 (CMA)
 
 
-def _state(cruise):
+def _state(cruise, available=None):
   state = car.CarState(canValid=True, gearShifter=car.CarState.GearShifter.drive, vEgo=12.)
-  state.cruiseState.enabled = state.cruiseState.available = cruise
+  state.cruiseState.enabled = cruise
+  state.cruiseState.available = cruise if available is None else available
   return state
 
 
@@ -100,3 +101,14 @@ def test_cancel_echo_scope():
   other = CarInterface.get_params('POLESTAR_2', gen_empty_fingerprint(), [], False, False, False)
   other.alternativeExperience, other.brand = 32, 'hyundai'
   assert not pending(cp=other)
+
+
+def test_cma_grace_needs_acc_still_on_in_carstate():
+  """The Polestar reports cruiseState.available on every frame. With ACC off (AOL steering on the arm) a panda
+  withdrawal is not a cancel echo, so it gets no grace."""
+  cp = CarInterface.get_params('POLESTAR_2', gen_empty_fingerprint(), [], False, False, False)
+  cp.alternativeExperience = 32
+  native = SimpleNamespace(requestedLateral=True, lateralAllowed=False)
+  since = 1_000_000_000
+  assert cancel_echo_pending(cp, _state(True, available=True), native, withdrawn_since_ns=since, now_ns=since)
+  assert not cancel_echo_pending(cp, _state(False, available=True), native, withdrawn_since_ns=since, now_ns=since)

@@ -121,9 +121,13 @@ CANCEL_ECHO_GRACE_NS = 50_000_000
 
 def cancel_echo_pending(cp, state, native, *, withdrawn_since_ns, now_ns):
   """A fresh native lateral withdrawal while carState still shows lateral available: the driver's cancel
-  that carState hasn't caught up with yet, not lost authority. panda already stopped steering."""
+  that carState hasn't caught up with yet, not lost authority. panda already stopped steering.
+  CMA reports cruiseState.available on every frame, so there the cancel being echoed must be ACC still on in
+  carState; otherwise every withdrawal (RX fault, relay, stale gear) would get the grace."""
+  cancel_visible = state is not None and (state.cruiseState.enabled if qualified_cma(cp, marked_only=True)
+                                          else state.cruiseState.available)
   return bool(qualified(cp, marked_only=True) and state is not None and state.canValid and not state.canTimeout and
-    state.cruiseState.available and
+    cancel_visible and
     native is not None and native.requestedLateral and not native.lateralAllowed and
     0 < withdrawn_since_ns <= now_ns < withdrawn_since_ns + CANCEL_ECHO_GRACE_NS)
 
@@ -188,6 +192,7 @@ class VolvoCmaCardIntent(AolCardIntent):
 
   def __init__(self, settings):
     self.armed = False
+    self.needs_rearm = False  # a fault while armed: the panda dropped its arm, so wait for a fresh double tap
     super().__init__(settings, explicit_latch=True)
 
   def observe_vehicle_state(self, car_state):
@@ -204,10 +209,13 @@ class VolvoCmaCardIntent(AolCardIntent):
     )
     super().update(CS, **kwargs)
     if not self.armed:
+      self.needs_rearm = False
       if self.allowed_latch:
         self._record_latch_clear('vehicle_state_off')
       self.allowed_latch = False
-    elif (healthy and self.settings.enabled and not self.pause_lateral and not self._fault_inhibit and
+    elif not healthy:
+      self.needs_rearm = True
+    elif (not self.needs_rearm and self.settings.enabled and not self.pause_lateral and not self._fault_inhibit and
           not self._calibration_inhibit and not self._calibration_rearm_required):
       self.allowed_latch = True
 
