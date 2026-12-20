@@ -95,6 +95,17 @@ class TestVolvoCMAAol(unittest.TestCase):
         self._tap(on_us)
         self.assertEqual(LATERAL if armed else 0, self._permission())
 
+  def test_long_engagement_across_a_timer_wrap_does_not_arm(self):
+    """ACC on for one full uint32 microsecond period, then cancelled: still a normal engagement, not a tap."""
+    self._tick()
+    self._tick(cruise=True)
+    for _ in range(20):  # 5 Hz cruise frames while ACC stays on, well past the tap window
+      self._tick(200000)
+    # land the cancel 0.2 s after one full timer period from the engage (where the old code saw a 0.2 s tap)
+    self.time = (self.time + 2**32 - 20 * 200000 + 200000 - TICK_US) % 2**32
+    self._tick(cruise=False)
+    self.assertEqual(0, self._permission())
+
   def test_normal_long_engagement_and_cancel_does_not_arm(self):
     self._tick()
     self._tick(cruise=True)

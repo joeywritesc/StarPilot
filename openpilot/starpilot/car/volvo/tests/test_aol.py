@@ -172,12 +172,12 @@ def cma_intent(enabled=True):
   return aol.VolvoCmaCardIntent(replace(settings, enabled=enabled))
 
 
-def cma_step(card, *, armed=False, enabled=False, steer_fault=False):
+def cma_step(card, *, armed=False, enabled=False, steer_fault=False, fault_active=False):
   card.observe_vehicle_state(SimpleNamespace(cma_aol_armed=armed))
   state = structs.CarState(canValid=True, gearShifter=structs.CarState.GearShifter.drive, steerFaultPermanent=steer_fault)
   state.cruiseState.available = True  # CMA reports available on every frame, never the arm
   state.cruiseState.enabled = enabled
-  card.update(state.as_reader(), fault_active=False, native_rejection_ns=0, now_ns=1, standard_enabled=False)
+  card.update(state.as_reader(), fault_active=fault_active, native_rejection_ns=0, now_ns=1, standard_enabled=False)
   return card.allowed_latch
 
 
@@ -209,3 +209,13 @@ def test_cma_aol_setting_off_never_latches():
 def test_cma_permanent_steer_fault_blocks_the_latch():
   card = cma_intent()
   assert not cma_step(card, armed=True, steer_fault=True)
+
+
+def test_cma_fault_while_armed_needs_a_fresh_double_tap():
+  """The panda drops its arm on an RX fault; carState's twin can't see that, so the host waits for a new tap."""
+  card = cma_intent()
+  assert cma_step(card, armed=True)
+  assert not cma_step(card, armed=True, fault_active=True)
+  assert not cma_step(card, armed=True)  # fault cleared, still the old arm
+  assert not cma_step(card, armed=False)  # driver taps: the old arm ends...
+  assert cma_step(card, armed=True)  # ...and the fresh one latches

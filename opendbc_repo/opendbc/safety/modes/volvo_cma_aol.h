@@ -49,6 +49,11 @@ static void volvo_cma_aol_cruise(bool cruise_enabled) {
       volvo_cma_aol_armed = volvo_cma_aol_tap_pending &&
         (safety_get_ts_elapsed(ts, volvo_cma_aol_tap_ts) <= VOLVO_CMA_AOL_TAP_WINDOW_US);
       volvo_cma_aol_tap_pending = false;
+    } else if (volvo_cma_aol_tap_pending &&
+               (safety_get_ts_elapsed(ts, volvo_cma_aol_tap_ts) > VOLVO_CMA_AOL_TAP_WINDOW_US)) {
+      // ACC stayed on past the window: a normal engagement, not a tap. Expiring it here also keeps a uint32
+      // timer wrap (~71.6 min of ACC) from making the eventual cancel look like a fresh tap.
+      volvo_cma_aol_tap_pending = false;
     } else {
       // no edge: state holds
     }
