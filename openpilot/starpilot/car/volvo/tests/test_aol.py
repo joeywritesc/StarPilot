@@ -1,4 +1,4 @@
-"""V60 AOL: admission only for the exact profile, intent follows the car's state."""
+"""Volvo AOL: admission only for the exact V60 and Polestar 2 profiles, intent follows the car's state."""
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -16,23 +16,40 @@ def params(identity=CAR.VOLVO_V60, alternative=32):
   return cp
 
 
-def test_only_the_v60_is_admitted():
-  assert aol.qualified(params(), marked_only=True)
-  assert aol.qualified(params(alternative=0)) and not aol.qualified(params(alternative=0), marked_only=True)
-  for identity in (CAR.VOLVO_V40, CAR.VOLVO_XC40_RECHARGE, CAR.VOLVO_S60_RECHARGE, CAR.POLESTAR_2):
+def test_only_the_v60_and_polestar_2_are_admitted():
+  for identity in (CAR.VOLVO_V60, CAR.POLESTAR_2):
+    assert aol.qualified(params(identity), marked_only=True)
+    assert aol.qualified(params(identity, alternative=0)) and not aol.qualified(params(identity, alternative=0), marked_only=True)
+    assert aol.policy_for(params(identity)).intent_supported
+  for identity in (CAR.VOLVO_V40, CAR.VOLVO_XC40_RECHARGE, CAR.VOLVO_S60_RECHARGE):
     assert not aol.qualified(params(identity))
     assert not aol.policy_for(params(identity)).intent_supported
-  assert aol.policy_for(params()).intent_supported
+  assert aol.qualified_eucd(params()) and not aol.qualified_cma(params())
+  assert aol.qualified_cma(params(CAR.POLESTAR_2)) and not aol.qualified_eucd(params(CAR.POLESTAR_2))
+
+
+def test_polestar_2_needs_its_own_safety_param():
+  cp = params(CAR.POLESTAR_2)
+  cp.safetyConfigs[0].safetyParam = 8
+  assert not aol.qualified(cp)
+  cp = params(CAR.POLESTAR_2)
+  cp.openpilotLongitudinalControl = True
+  assert not aol.qualified(cp)
 
 
 def test_exact_native_profile():
   model = int(structs.CarParams.SafetyModel.volvo)
   assert aol.native_profile_supported(model, 8)
-  for param in (0, 1, 2, 4, 5):
+  assert aol.native_profile_supported(model, 0)
+  for param in (1, 2, 4, 5):
     assert not aol.native_profile_supported(model, param)
   assert not aol.native_profile_supported(model + 1, 8)
   assert aol.native_accepts_cp(params(), model, 8)
   assert not aol.native_accepts_cp(params(alternative=0), model, 8)
+  assert not aol.native_accepts_cp(params(), model, 0), "a V60 never takes the CMA profile"
+  assert aol.native_accepts_cp(params(CAR.POLESTAR_2), model, 0)
+  assert not aol.native_accepts_cp(params(CAR.POLESTAR_2), model, 8), "a Polestar never takes the EUCD profile"
+  assert not aol.native_accepts_cp(params(CAR.POLESTAR_2, alternative=0), model, 0)
 
 
 @pytest.mark.parametrize('kwargs, restricted', [
@@ -146,3 +163,49 @@ def test_lkas_unmapped_follows_the_acc_main():
   assert not step(card, available=False, lka=True)
   assert step(card, available=True, lka=False)
   assert not step(card, available=False, lka=False)
+
+
+# --- Polestar 2 (CMA): double tap ---
+
+def cma_intent(enabled=True):
+  settings = read_settings(FakeParams())
+  return aol.VolvoCmaCardIntent(replace(settings, enabled=enabled))
+
+
+def cma_step(card, *, armed=False, enabled=False, steer_fault=False):
+  card.observe_vehicle_state(SimpleNamespace(cma_aol_armed=armed))
+  state = structs.CarState(canValid=True, gearShifter=structs.CarState.GearShifter.drive, steerFaultPermanent=steer_fault)
+  state.cruiseState.available = True  # CMA reports available on every frame, never the arm
+  state.cruiseState.enabled = enabled
+  card.update(state.as_reader(), fault_active=False, native_rejection_ns=0, now_ns=1, standard_enabled=False)
+  return card.allowed_latch
+
+
+def test_create_intent_picks_the_platform():
+  settings = read_settings(FakeParams())
+  assert isinstance(aol.create_intent(params(CAR.POLESTAR_2), settings), aol.VolvoCmaCardIntent)
+  assert isinstance(aol.create_intent(params(), settings), aol.VolvoEucdCardIntent)
+
+
+def test_cma_latch_follows_the_arm_not_cruise_available():
+  card = cma_intent()
+  assert not cma_step(card)
+  assert cma_step(card, armed=True)
+  assert cma_step(card, armed=True)
+  assert not cma_step(card, armed=False)
+  assert card.latch_clear_reason == 'vehicle_state_off'
+
+
+def test_cma_engaged_without_the_arm_is_no_latch():
+  card = cma_intent()
+  assert not cma_step(card, enabled=True)
+
+
+def test_cma_aol_setting_off_never_latches():
+  card = cma_intent(enabled=False)
+  assert not cma_step(card, armed=True)
+
+
+def test_cma_permanent_steer_fault_blocks_the_latch():
+  card = cma_intent()
+  assert not cma_step(card, armed=True, steer_fault=True)

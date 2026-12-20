@@ -2,6 +2,7 @@
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/volvo_cma_integrity.h"
+#include "opendbc/safety/modes/volvo_cma_aol.h"
 
 // Volvo SPA CAN message addresses
 #define VOLVO_LCA_STEER           0x58U   // TX from VCU1 to PSCM, LCA steering command (0x58)
@@ -128,6 +129,10 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
       vehicle_moving = speed > 0.1;
       UPDATE_VEHICLE_SPEED(speed);
     }
+
+    if (msg->addr == VOLVO_GEAR_POSITION) {
+      volvo_cma_aol_gear(msg);
+    }
   }
 
   // PT bus (bus 1) messages
@@ -141,6 +146,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_SPA_BUS1_CRUISE_CONTROL) {
       // SG_ CRUISE_CONTROL_SPA_ENABLED : 1|1@0+ (-1,1) — byte 0 bit 1, active low
       bool cruise_enabled = !((msg->data[0] >> 1) & 1U);
+      volvo_cma_aol_cruise(cruise_enabled);
       pcm_cruise_check(cruise_enabled);
     }
   }
@@ -317,6 +323,17 @@ static bool volvo_cma_fwd_hook(int bus_num, int addr) {
 
 static safety_config volvo_cma_init(uint16_t param) {
   (void)param;
+  volvo_cma_aol_reset();
+  volvo_cma_aol_enabled = (unsigned int)alternative_experience == 32U;
+  if (volvo_cma_aol_enabled) {
+    static const AolSafetyPolicy policy = {
+      .reset = volvo_cma_aol_reset,
+      .request_mask = volvo_cma_aol_request,
+      .permission_mask = volvo_cma_aol_permission,
+      .rx_invalid = volvo_cma_aol_reset,
+    };
+    aol_policy = &policy;
+  }
   for (uint8_t i = 0U; i < VOLVO_REPLACED_MSG_CNT; i++) {
     volvo_replaced_tx_seen[i] = false;
     volvo_replaced_tx_ts[i] = 0U;

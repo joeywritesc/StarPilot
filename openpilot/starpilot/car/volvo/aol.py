@@ -1,4 +1,8 @@
-"""Volvo V60 (EUCD) AOL: lateral follows the car's LKA on/off when the LKAS button is mapped, else the ACC main."""
+"""Volvo AOL.
+
+V60 (EUCD): lateral follows the car's LKA on/off when the LKAS button is mapped, else the ACC main.
+Polestar 2 (CMA): its cruise buttons are on FlexRay, so the arm is a cruise double tap (engage, then cancel within
+0.5 s), read by carstate.py and by the panda (volvo_cma_aol.h). After thomasfifer/StarPilot@3cf6f1b."""
 
 from opendbc.car import structs
 from opendbc.car.volvo.values import CAR, VolvoSafetyFlags
@@ -6,10 +10,15 @@ from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 
 VOLVO_EUCD = VolvoSafetyFlags.EUCD.value
+VOLVO_CMA = 0
 _DRIVE = (structs.CarState.GearShifter.drive,)
 
 
 def qualified(cp, *, marked_only=False):
+  return qualified_eucd(cp, marked_only=marked_only) or qualified_cma(cp, marked_only=marked_only)
+
+
+def qualified_eucd(cp, *, marked_only=False):
   try:
     if (
       cp.brand != 'volvo'
@@ -30,6 +39,29 @@ def qualified(cp, *, marked_only=False):
     return False
 
 
+def qualified_cma(cp, *, marked_only=False):
+  # Only the Polestar 2: the XC40/S60 Recharge share the CMA safety mode but are untested with this arm
+  try:
+    if (
+      cp.brand != 'volvo'
+      or cp.carFingerprint != CAR.POLESTAR_2
+      or cp.flags != 0
+      or cp.passive
+      or cp.notCar
+      or cp.dashcamOnly
+      or not cp.pcmCruise
+      or cp.openpilotLongitudinalControl
+      or cp.steerControlType != structs.CarParams.SteerControlType.angle
+      or len(cp.safetyConfigs) != 1
+      or cp.alternativeExperience not in ((32,) if marked_only else (0, 32))
+    ):
+      return False
+    config = cp.safetyConfigs[0]
+    return config.safetyModel == structs.CarParams.SafetyModel.volvo and config.safetyParam == VOLVO_CMA
+  except (AttributeError, TypeError, ValueError, IndexError):
+    return False
+
+
 def policy_for(cp):
   admitted = qualified(cp)
   return AolVehiclePolicy(
@@ -44,7 +76,7 @@ def policy_for(cp):
 
 
 def native_profile_supported(model, param):
-  return model == int(structs.CarParams.SafetyModel.volvo) and param == VOLVO_EUCD
+  return model == int(structs.CarParams.SafetyModel.volvo) and param in (VOLVO_EUCD, VOLVO_CMA)
 
 
 def native_accepts_cp(cp, model, param):
@@ -136,5 +168,35 @@ class VolvoEucdCardIntent(AolCardIntent):
       self.allowed_latch = True
 
 
+class VolvoCmaCardIntent(AolCardIntent):
+  """Polestar 2: the latch follows the double tap arm carstate.py reads, the same arm the panda grants on."""
+  observe_stock_engagement = True
+
+  def __init__(self, settings):
+    self.armed = False
+    super().__init__(settings, explicit_latch=True)
+
+  def observe_vehicle_state(self, car_state):
+    self.armed = bool(getattr(car_state, 'cma_aol_armed', False))
+
+  def update(self, CS, **kwargs):
+    healthy = bool(
+      CS.canValid
+      and not CS.canTimeout
+      and not CS.steerFaultPermanent
+      and not CS.accFaulted
+      and kwargs.get('fault_active') is not True
+      and not kwargs.get('native_rejection_ns', 0)
+    )
+    super().update(CS, **kwargs)
+    if not self.armed:
+      if self.allowed_latch:
+        self._record_latch_clear('vehicle_state_off')
+      self.allowed_latch = False
+    elif (healthy and self.settings.enabled and not self.pause_lateral and not self._fault_inhibit and
+          not self._calibration_inhibit and not self._calibration_rearm_required):
+      self.allowed_latch = True
+
+
 def create_intent(cp, settings):
-  return VolvoEucdCardIntent(settings)
+  return VolvoCmaCardIntent(settings) if qualified_cma(cp) else VolvoEucdCardIntent(settings)
