@@ -15,6 +15,7 @@ from opendbc.car.volvo.values import DBC, CarControllerParams as P
 
 RAMP_FRAMES = 60  # 0.6 s, longer than the ramp from the override error to the largest table value
 RACK_GAIN = 7.  # deg/s per degree of error, the S60's rack in slow speed turns
+POLESTAR_RACK_GAIN = 3.  # the Polestar 2's rack, measured on 2026-12-20 drive 9 (2.5-3.3 /s hands off)
 
 
 class Controller:
@@ -63,7 +64,7 @@ def test_override_holds_the_command_near_the_wheel_then_ramps_up_after_release()
   assert c.controller.apply_angle_last == pytest.approx(40. + P.ANGLE_ERROR_OVERRIDE)
 
   errors = c.run(RAMP_FRAMES, speed=5.)
-  assert errors[0] < P.ANGLE_ERROR_OVERRIDE + 1.
+  assert errors[0] < P.ANGLE_ERROR_OVERRIDE + P.ANGLE_ERROR_RAMP * 0.01 + 0.01  # starts tight after release
   assert errors[-1] == P.ANGLE_ERROR_V[0]
 
 
@@ -107,3 +108,31 @@ def test_slow_speed_turn_unwinds_quickly_and_panda_accepts_every_frame(identity)
 def test_panda_accepts_every_frame_at_each_table_speed(identity, speed):
   _, accepted = _unwind(identity, speed)
   assert all(accepted)
+
+
+def _polestar_exit(table):
+  """Route 2026-12-20 drive 9, 188.7 s: wheel at -240 deg, 12 mph (5.4 m/s), openpilot unwinding to -90 deg."""
+  with mock.patch.object(P, "ANGLE_ERROR_V", table):
+    drive = Drive("POLESTAR_2", speed=5.4, rack_gain=POLESTAR_RACK_GAIN)
+    drive.wheel = -240.
+    drive.run(20, False, -240.)
+    accepted = drive.run(100, True, -240.)
+    # openpilot unwinds the plan at 150 deg/s for 1 s (the logged exit asked for 75-230 deg/s)
+    worst = 0.
+    for i in range(100):
+      target = -240. + 1.5 * (i + 1)
+      accepted += drive.run(1, True, target)
+      worst = max(worst, abs(drive.wheel - target))
+    return worst, accepted
+
+
+def test_polestar_slow_turn_exit_keeps_up():
+  """The exit that ran tight on Dec 20: the Polestar rack moves ~3 deg/s per degree of error, so a 20 deg cap
+  tops out near 60 deg/s and the wheel falls ever further behind a 150 deg/s unwind. The wider cap keeps it
+  near the rack's natural lag, and panda accepts every frame."""
+  lag_new, accepted = _polestar_exit(list(P.ANGLE_ERROR_V))
+  lag_old, _ = _polestar_exit([20., 20., 15., 8., 4.7, 3.])
+  print(f"worst wheel-vs-plan gap during the exit: new {lag_new:.0f} deg, old {lag_old:.0f} deg")
+  assert all(accepted)
+  assert lag_new < 60.
+  assert lag_old > 80.
