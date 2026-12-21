@@ -87,6 +87,55 @@ def test_channel_args_match_schema_v2():
   assert fb.InjectionChannel(10, 8, 0x08, 1, 0, 0).args()[2 + 8] == 0  # gate disabled
 
 
+def test_channel_args_use_schema_v3_only_with_a_payload_id():
+  ch = fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2000)
+  args = ch.args()
+  assert args[:2] == bytes([0x30, 14])
+  assert struct.unpack_from("<H", args, 2 + 12)[0] == 2000
+  assert ch.tx_id == 2000
+  assert fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1).tx_id == 32  # payload_id 0 -> target_id
+
+
+def test_config_rejects_duplicate_payload_ids():
+  with pytest.raises(ValueError):
+    fb.FlexRayBoxConfig(bus=BUS, routes=(fb.FlexRayRoute(32), fb.FlexRayRoute(10)), channels=(
+      fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2000),
+      fb.InjectionChannel(10, 8, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2000),
+    ))
+
+
+def test_config_rejects_overlapping_channels_on_one_target():
+  with pytest.raises(ValueError):
+    fb.FlexRayBoxConfig(bus=BUS, routes=(fb.FlexRayRoute(32),), channels=(
+      # cycle % 8 == 2 (2, 10, 18, ...) and cycle % 2 == 0 (0, 2, 4, ...) share cycle 2, 10, 18, ...
+      fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x07, 2, payload_id=2000),
+      fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x01, 0, payload_id=2001),
+    ))
+
+
+def test_config_allows_disjoint_channels_on_one_target():
+  cfg = fb.FlexRayBoxConfig(bus=BUS, routes=(fb.FlexRayRoute(32),), channels=(
+    fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x07, 2, payload_id=2000),
+    fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2001),
+  ))
+  assert len(cfg.channels) == 2
+
+
+def test_route_forwarded_matches_whichever_of_two_routes_fits_the_cycle():
+  """Two FlexRayRoute entries for the same frame_id (a multi-phase frame like 32): a cycle is forwarded if either
+  one matches, not just the first configured."""
+  cfg = fb.FlexRayBoxConfig(bus=BUS, routes=(fb.FlexRayRoute(32, 0x07, 2, source=fb.SRC_VEHICLE),
+                                             fb.FlexRayRoute(32, 0x03, 1, source=fb.SRC_VEHICLE)))
+  payload = bytes(range(32))
+  frames = [
+    (fb.forward_id(fb.SRC_VEHICLE, 32, 2), payload, BUS),   # matches the first route (cycle % 8 == 2)
+    (fb.forward_id(fb.SRC_VEHICLE, 32, 5), payload, BUS),   # matches the second route (cycle % 4 == 1)
+    (fb.forward_id(fb.SRC_VEHICLE, 32, 3), payload, BUS),   # matches neither: dropped
+  ]
+  [(_, out)] = fb.route_forwarded([(0, frames)], cfg)
+  assert out == [(32, payload, BUS), (32, payload, BUS)]
+
+
 def test_build_cmd():
   cmd = fb.build_cmd(fb.CMD_SUBSCRIBE, 0x1FF, b'\x01\x02')
   assert len(cmd) == fb.CMD_LEN
@@ -306,6 +355,38 @@ def test_monitor_counts_injected_echoes():
   m.update([(0, [(fb.forward_id(fb.SRC_INJECTED, 10, 0), bytes(32), BUS), (fb.forward_id(fb.SRC_INJECTED, 10, 4), bytes(32), BUS),
                  (fb.forward_id(fb.SRC_VEHICLE, 10, 0), bytes(32), BUS), (fb.forward_id(fb.SRC_INJECTED, 10, 0), bytes(32), 0)])])
   assert m.injected == {10: 2}
+
+
+def test_injected_for_counts_only_one_channels_cycles():
+  """Two channels on the same target_id (different phases of one multiplexed frame): injected_for must count only
+  the echoes in that channel's own cycles, not the other channel's."""
+  m = fb.FlexRayBoxMonitor(BUS)
+  phase_a = fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x07, 2, payload_id=2000)
+  phase_b = fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2001)
+  m.update([(0, [(fb.forward_id(fb.SRC_INJECTED, 32, 2), bytes(32), BUS),   # phase A cycle
+                 (fb.forward_id(fb.SRC_INJECTED, 32, 10), bytes(32), BUS),  # phase A cycle
+                 (fb.forward_id(fb.SRC_INJECTED, 32, 5), bytes(32), BUS)])])  # phase B cycle
+  assert m.injected_for(phase_a) == 2
+  assert m.injected_for(phase_b) == 1
+
+
+def test_note_payload_splice_watch_is_keyed_by_payload_id():
+  """Two channels sharing a target_id, each with its own payload_id, must not share splice-watch state: one
+  channel stalling must not be masked by the other's echoes, and vice versa."""
+  cfg = fb.FlexRayBoxConfig(bus=BUS, routes=(fb.FlexRayRoute(32),), channels=(
+    fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x07, 2, payload_id=2000),
+    fb.InjectionChannel(32, 31, fb.SOURCE_MASK_FR2, fb.DIRECTION_TO_FR1, 0x03, 1, payload_id=2001),
+  ))
+  session = fb.FlexRayBoxSession(cfg)
+  m = fb.FlexRayBoxMonitor(BUS)
+  m.heartbeat = fb.parse_heartbeat(fb.build_heartbeat(injector=True))
+  # phase A (2000) gets echoed every time; phase B (2001) never does
+  for frame in range(fb.SPLICE_TIMEOUT + 10):
+    session.note_payload(frame, m, 32, bytes(32), payload_id=2000)
+    session.note_payload(frame, m, 32, bytes(32), payload_id=2001)
+    m.update([(frame, [(fb.forward_id(fb.SRC_INJECTED, 32, 2), bytes(32), BUS)])])
+  assert 2000 not in session.splices_stalled
+  assert 2001 in session.splices_stalled
 
 
 ASDM_GATE_OPEN = bytes([0xC0]) + bytes(31)

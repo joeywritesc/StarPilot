@@ -1,6 +1,6 @@
 CM_ "FlexRay box <-> comma CAN-FD link. Car-agnostic: a FlexRay car's DBC imports this file.";
 CM_ "Forwarded FlexRay frames arrive as 29-bit ID 0x00080000 | source << 17 | frame_id << 6 | cycle (source 0 = vehicle side, 1 = ECU side, 2 = injected copy, 3 = bypass). The car's own FlexRay DBC describes them at address = frame_id; flexray_box.route_forwarded() rewrites them before parsing.";
-CM_ "Comma -> FlexRay box injection: 11-bit std ID N carries the full desired payload for FlexRay frame N, so the car's FlexRay DBC addresses double as TX addresses.";
+CM_ "Comma -> FlexRay box injection: each injection channel takes its payloads on its 11-bit payload_id. By default that is the target frame ID N, so the car's FlexRay DBC addresses double as TX addresses. A schema v3 channel can use another ID, e.g. one per phase of a multiplexed frame; the car DBC then needs a TX message at that ID with the phase's layout.";
 
 BO_ 2684350464 FLEXRAY_BOX_HEARTBEAT: 8 XXX
  SG_ PROTO_MINOR : 0|4@1+ (1,0) [0|15] "" XXX
@@ -22,36 +22,137 @@ BO_ 2684350464 FLEXRAY_BOX_HEARTBEAT: 8 XXX
  SG_ HB_CRC : 56|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 2684350465 FLEXRAY_BOX_STATUS: 64 XXX
- SG_ PAGE : 0|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_PROTO_VERSION : 8|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_FW_MAJOR : 16|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_FW_MINOR : 24|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_FW_PATCH : 32|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_HW_ID : 40|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_GIT_HASH : 48|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_RESET_REASON : 80|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_IN_MITM : 112|8@1+ (1,0) [0|1] "" XXX
- SG_ P0_BYPASS_REASON : 120|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_SELF_CHECK_FAIL : 128|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_BOOT_PARTITION : 136|8@1- (1,0) [-128|127] "" XXX
- SG_ P0_FLAGS : 144|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_DATA_RATE : 152|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_FORWARD_MODE : 160|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_SUBSCRIPTION_COUNT : 168|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_TEC : 176|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_REC : 184|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_ERROR_FLAGS : 192|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_LEC_DLEC : 200|8@1+ (1,0) [0|255] "" XXX
- SG_ P0_UPTIME : 208|32@1+ (1,0) [0|4294967295] "s" XXX
- SG_ P0_BUS_OFF_COUNT : 240|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_SPI_ERRORS : 272|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_FORWARDED : 304|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_FORWARD_DROPS : 336|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_RX_LOST : 368|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_RATE_FALLBACKS : 400|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_COMMANDS : 432|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_CAN_RX_COUNT : 464|32@1+ (1,0) [0|4294967295] "" XXX
- SG_ P0_LOG_LEVEL : 496|8@1+ (1,0) [0|255] "" XXX
+ SG_ PAGE M : 0|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_PROTO_VERSION m0 : 8|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_MAJOR m0 : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_MINOR m0 : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FW_PATCH m0 : 32|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_HW_ID m0 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_GIT_HASH m0 : 48|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RESET_REASON m0 : 80|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_IN_MITM m0 : 112|8@1+ (1,0) [0|1] "" XXX
+ SG_ P0_BYPASS_REASON m0 : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_SELF_CHECK_FAIL m0 : 128|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_BOOT_PARTITION m0 : 136|8@1- (1,0) [-128|127] "" XXX
+ SG_ P0_FLAGS m0 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_DATA_RATE m0 : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_FORWARD_MODE m0 : 160|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_SUBSCRIPTION_COUNT m0 : 168|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_TEC m0 : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_REC m0 : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_ERROR_FLAGS m0 : 192|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_LEC_DLEC m0 : 200|8@1+ (1,0) [0|255] "" XXX
+ SG_ P0_UPTIME m0 : 208|32@1+ (1,0) [0|4294967295] "s" XXX
+ SG_ P0_BUS_OFF_COUNT m0 : 240|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_SPI_ERRORS m0 : 272|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_FORWARDED m0 : 304|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_FORWARD_DROPS m0 : 336|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RX_LOST m0 : 368|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_RATE_FALLBACKS m0 : 400|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_COMMANDS m0 : 432|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_CAN_RX_COUNT m0 : 464|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P0_LOG_LEVEL m0 : 496|8@1+ (1,0) [0|255] "" XXX
+ SG_ P1_FLEXRAY_VALID m1 : 32|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_PARSE_FAIL m1 : 64|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_PAYLOADS_RX m1 : 96|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_NULL_FRAMES m1 : 128|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_INJECTED_FORWARDED m1 : 160|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_CH0_TARGET_ID m1 : 192|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P1_CH0_CONFIGURED m1 : 208|8@1+ (1,0) [0|1] "" XXX
+ SG_ P1_CH0_STALE m1 : 216|8@1+ (1,0) [0|255] "" XXX
+ SG_ P1_CH0_INJECT_FIRE m1 : 224|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_CH0_NOT_ARMED m1 : 256|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P1_CH1_TARGET_ID m1 : 272|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P1_CH1_CONFIGURED m1 : 288|8@1+ (1,0) [0|1] "" XXX
+ SG_ P1_CH1_STALE m1 : 296|8@1+ (1,0) [0|255] "" XXX
+ SG_ P1_CH1_INJECT_FIRE m1 : 304|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_CH1_NOT_ARMED m1 : 336|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P1_CH2_TARGET_ID m1 : 352|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P1_CH2_CONFIGURED m1 : 368|8@1+ (1,0) [0|1] "" XXX
+ SG_ P1_CH2_STALE m1 : 376|8@1+ (1,0) [0|255] "" XXX
+ SG_ P1_CH2_INJECT_FIRE m1 : 384|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_CH2_NOT_ARMED m1 : 416|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P1_CH3_TARGET_ID m1 : 432|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P1_CH3_CONFIGURED m1 : 448|8@1+ (1,0) [0|1] "" XXX
+ SG_ P1_CH3_STALE m1 : 456|8@1+ (1,0) [0|255] "" XXX
+ SG_ P1_CH3_INJECT_FIRE m1 : 464|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P1_CH3_NOT_ARMED m1 : 496|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P2_CH0_TARGET_ID m2 : 32|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P2_CH0_TRIGGER_ID m2 : 48|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P2_CH0_TRIGGER m2 : 64|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH0_FULL_MATCH m2 : 96|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH0_NOT_ARMED m2 : 128|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH0_STALE m2 : 160|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH0_ABORTED m2 : 192|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH0_INJECT_FIRE m2 : 224|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_TARGET_ID m2 : 256|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P2_CH1_TRIGGER_ID m2 : 272|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P2_CH1_TRIGGER m2 : 288|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_FULL_MATCH m2 : 320|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_NOT_ARMED m2 : 352|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_STALE m2 : 384|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_ABORTED m2 : 416|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P2_CH1_INJECT_FIRE m2 : 448|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_TARGET_ID m3 : 32|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P3_CH2_TRIGGER_ID m3 : 48|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P3_CH2_TRIGGER m3 : 64|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_FULL_MATCH m3 : 96|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_NOT_ARMED m3 : 128|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_STALE m3 : 160|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_ABORTED m3 : 192|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH2_INJECT_FIRE m3 : 224|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_TARGET_ID m3 : 256|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P3_CH3_TRIGGER_ID m3 : 272|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P3_CH3_TRIGGER m3 : 288|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_FULL_MATCH m3 : 320|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_NOT_ARMED m3 : 352|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_STALE m3 : 384|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_ABORTED m3 : 416|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P3_CH3_INJECT_FIRE m3 : 448|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P4_CH0_PAYLOAD_ID m4 : 32|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH0_TARGET_ID m4 : 48|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH0_CYCLE_MASK m4 : 64|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH0_CYCLE_BASE m4 : 72|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH0_CONFIGURED m4 : 80|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH0_SOURCE_FR1 m4 : 81|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH0_TO_FR2 m4 : 82|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH0_GATE_ENABLED m4 : 83|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH0_PAYLOAD_RX m4 : 88|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P4_CH0_PAYLOAD_OVERWRITTEN m4 : 120|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH0_PAYLOAD_REJECTED m4 : 136|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH1_PAYLOAD_ID m4 : 152|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH1_TARGET_ID m4 : 168|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH1_CYCLE_MASK m4 : 184|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH1_CYCLE_BASE m4 : 192|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH1_CONFIGURED m4 : 200|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH1_SOURCE_FR1 m4 : 201|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH1_TO_FR2 m4 : 202|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH1_GATE_ENABLED m4 : 203|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH1_PAYLOAD_RX m4 : 208|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P4_CH1_PAYLOAD_OVERWRITTEN m4 : 240|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH1_PAYLOAD_REJECTED m4 : 256|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH2_PAYLOAD_ID m4 : 272|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH2_TARGET_ID m4 : 288|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH2_CYCLE_MASK m4 : 304|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH2_CYCLE_BASE m4 : 312|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH2_CONFIGURED m4 : 320|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH2_SOURCE_FR1 m4 : 321|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH2_TO_FR2 m4 : 322|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH2_GATE_ENABLED m4 : 323|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH2_PAYLOAD_RX m4 : 328|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P4_CH2_PAYLOAD_OVERWRITTEN m4 : 360|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH2_PAYLOAD_REJECTED m4 : 376|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH3_PAYLOAD_ID m4 : 392|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH3_TARGET_ID m4 : 408|16@1+ (1,0) [0|2047] "" XXX
+ SG_ P4_CH3_CYCLE_MASK m4 : 424|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH3_CYCLE_BASE m4 : 432|8@1+ (1,0) [0|63] "" XXX
+ SG_ P4_CH3_CONFIGURED m4 : 440|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH3_SOURCE_FR1 m4 : 441|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH3_TO_FR2 m4 : 442|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH3_GATE_ENABLED m4 : 443|1@1+ (1,0) [0|1] "" XXX
+ SG_ P4_CH3_PAYLOAD_RX m4 : 448|32@1+ (1,0) [0|4294967295] "" XXX
+ SG_ P4_CH3_PAYLOAD_OVERWRITTEN m4 : 480|16@1+ (1,0) [0|65535] "" XXX
+ SG_ P4_CH3_PAYLOAD_REJECTED m4 : 496|16@1+ (1,0) [0|65535] "" XXX
 
 BO_ 2684350466 FLEXRAY_BOX_LOG: 64 XXX
  SG_ LOG_SEQ : 0|8@1+ (1,0) [0|255] "" XXX
@@ -90,6 +191,7 @@ BO_ 2684350481 FLEXRAY_BOX_CMD_ACK: 8 XXX
  SG_ ACK_SEQ : 8|8@1+ (1,0) [0|255] "" XXX
  SG_ ACK_STATUS : 16|8@1+ (1,0) [0|255] "" XXX
  SG_ ACK_REPLY_0 : 24|8@1+ (1,0) [0|255] "" XXX
+ SG_ ACK_REPLY_1 : 32|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 2684350482 FLEXRAY_BOX_HOST_HEARTBEAT: 12 XXX
  SG_ HOST_COUNTER : 0|8@1+ (1,0) [0|255] "" XXX
@@ -110,7 +212,7 @@ CM_ SG_ 2684350464 FR_ECU_ACTIVE "FlexRay activity on the ECU-side receiver (FR1
 CM_ SG_ 2684350464 BYPASS_LATCHED "Relay latched in bypass, waiting for ENTER_MITM.";
 CM_ SG_ 2684350464 COMMA_ALIVE "The FlexRay box heard a frame from the comma within the last second.";
 CM_ SG_ 2684350464 HB_COUNTER "Rolling counter; a jump other than +1 means the FlexRay box rebooted.";
-CM_ BO_ 2684350465 "Reply to CMD GET_STATUS, sent before its ACK. P0_* fields are page 0; page 1 (FlexRay and injection-channel counters) is documented in canfd_protocol.md.";
+CM_ BO_ 2684350465 "Reply to CMD GET_STATUS, sent before its ACK; multiplexed by PAGE (0-4). P0 box state, P1 FlexRay counters + per-channel summary, P2/P3 full counters for channels 0-1 / 2-3, P4 channel table (payload_id, cycle set, payload counters). Channel index CHn is the same on every page and in the CHANNEL_CONFIGURE ACK.";
 CM_ SG_ 2684350465 P0_FLAGS "b0 TBYB pending, b1 last OTA rolled back, b2 OTA session, b3 FR1 ERRN ok, b4 FR2 ERRN ok, b5 TCAN ok, b6 injector, b7 comma alive.";
 CM_ SG_ 2684350465 P0_ERROR_FLAGS "b0 error passive, b1 bus-off, b2 auto-retransmit, b3 forwarding paused.";
 CM_ BO_ 2684350466 "Development only. [seq][flags][UTF-8 text][0x00]; up to 61 text bytes per frame.";
@@ -120,6 +222,14 @@ CM_ SG_ 2684350467 E0_DATA_CYCLES "Bit n set: a data (non-null) frame was seen i
 CM_ SG_ 2684350467 E0_NULL_CYCLES "Bit n set: a null frame was seen in FlexRay cycle n.";
 CM_ BO_ 2684350480 "[proto_ver][cmd][seq][arg_len][args...]. Arg bytes continue to byte 63 (60 max); only the first is listed.";
 CM_ BO_ 2684350481 "[cmd][seq][status][reply...]";
+CM_ SG_ 2684350481 ACK_REPLY_0 "CHANNEL_CONFIGURE: channel index, 0xFF on failure. CHANNEL_UNCONFIGURE: channels removed. ENTER_MITM: failed self-check bits. SET_LOG: level in effect.";
+CM_ SG_ 2684350481 ACK_REPLY_1 "CHANNEL_CONFIGURE: reason 0 OK, 1 invalid field, 2 cycle sets overlap another channel on the same target, 3 ID in use, 4 no free channel.";
+CM_ SG_ 2684350465 P1_CH0_STALE "Saturates at 255. Payloads dropped because they were for another cycle or too old.";
+CM_ SG_ 2684350465 P2_CH0_NOT_ARMED "Trigger in a target cycle with nothing armed: no genuine target in 100 ms, gate closed, no new payload, or another channel's frame still queued toward the same side.";
+CM_ SG_ 2684350465 P4_CH0_PAYLOAD_OVERWRITTEN "Low 16 bits. Payloads accepted while the previous one was still unclaimed (the earlier one was dropped).";
+CM_ SG_ 2684350465 P4_CH0_PAYLOAD_REJECTED "Low 16 bits. Payloads on payload_id refused: no genuine frame yet in the channel's cycles, or too long.";
+CM_ SG_ 2684350465 P4_CH0_SOURCE_FR1 "1: genuine target arrives on FR1 (ECU side), 0: FR2 (vehicle side).";
+CM_ SG_ 2684350465 P4_CH0_TO_FR2 "1: injected toward FR2 (vehicle side), 0: toward FR1 (ECU side).";
 CM_ BO_ 2684350482 "Comma liveness, about every 100 ms. Injection is only allowed while it is fresh (300 ms). Content is free; 12 bytes so it can be sent as CAN-FD with BRS.";
 CM_ BO_ 2684350496 "Not allowed by any safety mode while driving.";
 CM_ BO_ 2684350497 "[u32 offset][data]";

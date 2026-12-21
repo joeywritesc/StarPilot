@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from opendbc.car.carlog import carlog
 
 PROTO_MAJOR = 1
-PROTO_MINOR = 2
+PROTO_MINOR = 3
 PROTO_VERSION = (PROTO_MAJOR << 4) | PROTO_MINOR
 
 # 29-bit control block
@@ -46,7 +46,8 @@ ACK_UNKNOWN_CMD = 3
 SUB_MODE_REPLACE = 2
 SUB_MAX_ENTRIES = 14  # per SUBSCRIBE message
 
-CHANNEL_SCHEMA_V2 = 0x20  # adjacency trigger (FlexRay box fw 0.3)
+CHANNEL_SCHEMA_V2 = 0x20  # adjacency trigger
+CHANNEL_SCHEMA_V3 = 0x30  # adds payload_id: its own payload slot, so one frame can have several phase channels
 
 DATA_RATE_2M = 0  # the FlexRay box's boot rate and the panda default
 DATA_RATE_5M = 1
@@ -199,6 +200,7 @@ class FlexRayRoute:
   cycle_mask: int = 0
   cycle_base: int = 0
   source: int | None = None
+  alias_bus: int | None = None  # forwarded frames of this route reach the parser on this bus instead (a separate phase parser)
 
   def matches(self, cycle: int) -> bool:
     return (cycle & self.cycle_mask) == self.cycle_base
@@ -217,6 +219,11 @@ class InjectionChannel:
   gate_byte_offset: int | None = None
   gate_mask: int = 0
   gate_expect: int = 0
+  payload_id: int = 0  # 11-bit CAN ID this channel takes its payloads on; 0 = target_id (schema v2 behaviour)
+
+  @property
+  def tx_id(self) -> int:
+    return self.payload_id or self.target_id
 
   @property
   def source(self) -> int | None:
@@ -230,6 +237,9 @@ class InjectionChannel:
     gate = self.gate_byte_offset is not None
     fields = struct.pack("<HHBBBBBBBB", self.target_id, self.trigger_id, self.source_mask, self.direction, self.cycle_mask,
                          self.cycle_base, int(gate), self.gate_byte_offset or 0, self.gate_mask, self.gate_expect)
+    if self.payload_id:
+      fields += struct.pack("<H", self.payload_id)
+      return bytes([CHANNEL_SCHEMA_V3, len(fields)]) + fields
     return bytes([CHANNEL_SCHEMA_V2, len(fields)]) + fields
 
 
@@ -239,12 +249,24 @@ class FlexRayBoxConfig:
   routes: tuple[FlexRayRoute, ...]
   channels: tuple[InjectionChannel, ...] = ()
   data_rate: int = DATA_RATE_2M
-  route_map: dict[int, FlexRayRoute] = field(init=False, compare=False, hash=False)
+  route_map: dict[int, FlexRayRoute] = field(init=False, compare=False, hash=False)  # first route of each frame
+  routes_by_frame: dict[int, tuple[FlexRayRoute, ...]] = field(init=False, compare=False, hash=False)
 
   def __post_init__(self):
     if len(self.routes) > SUB_MAX_ENTRIES:
       raise ValueError("SUBSCRIBE append is not implemented; at most 14 routes")
-    object.__setattr__(self, 'route_map', {r.frame_id: r for r in self.routes})
+    by_frame: dict[int, list[FlexRayRoute]] = {}
+    for r in self.routes:
+      by_frame.setdefault(r.frame_id, []).append(r)
+    object.__setattr__(self, 'route_map', {fid: rs[0] for fid, rs in by_frame.items()})
+    object.__setattr__(self, 'routes_by_frame', {fid: tuple(rs) for fid, rs in by_frame.items()})
+    # the FlexRay box refuses overlapping channels on one target and duplicate payload IDs
+    for i, a in enumerate(self.channels):
+      for b in self.channels[i + 1:]:
+        if a.tx_id == b.tx_id:
+          raise ValueError(f"channels for frames {a.target_id}/{b.target_id} share payload id {a.tx_id}")
+        if a.target_id == b.target_id and cycle_set(a.cycle_mask, a.cycle_base) & cycle_set(b.cycle_mask, b.cycle_base):
+          raise ValueError(f"channels for frame {a.target_id} overlap in cycles")
 
   def subscribe_args(self) -> bytes:
     out = bytes([SUB_MODE_REPLACE, len(self.routes)])
@@ -308,9 +330,9 @@ def route_forwarded(can_packets, config: FlexRayBoxConfig) -> list:
         fwd = decode_forward_id(address)
         if fwd is not None:
           tag, source, frame_id, cycle = fwd
-          route = config.route_map.get(frame_id)
-          if tag == FWD_TAG_SINGLE and source in GENUINE_SOURCES and route is not None and route.matches(cycle):
-            routed.append((frame_id, dat, src))
+          route = next((r for r in config.routes_by_frame.get(frame_id, ()) if r.matches(cycle)), None)
+          if tag == FWD_TAG_SINGLE and source in GENUINE_SOURCES and route is not None:
+            routed.append((frame_id, dat, src if route.alias_bus is None else route.alias_bus))
           continue
       routed.append(frame)
     out.append((nanos, routed))
@@ -329,6 +351,7 @@ class FlexRayBoxMonitor:
     self.acks: list[CmdAck] = []
     self.inventory_frames: list[tuple[int, list[InventoryEntry]]] = []
     self.injected: dict[int, int] = {}  # frame_id -> injected frames the FlexRay box echoed back (source SRC_INJECTED)
+    self.injected_cycles: dict[tuple[int, int], int] = {}  # (frame_id, cycle) -> the same, per cycle (one count per phase)
 
   @property
   def present(self) -> bool:
@@ -360,6 +383,12 @@ class FlexRayBoxMonitor:
           fwd = decode_forward_id(address)
           if fwd is not None:
             self.injected[fwd[2]] = self.injected.get(fwd[2], 0) + 1
+            self.injected_cycles[(fwd[2], fwd[3])] = self.injected_cycles.get((fwd[2], fwd[3]), 0) + 1
+
+  def injected_for(self, channel: InjectionChannel) -> int:
+    """Injected frames echoed back in the cycles one channel covers"""
+    return sum(n for (fid, cycle), n in self.injected_cycles.items()
+               if fid == channel.target_id and (cycle & channel.cycle_mask) == channel.cycle_base)
 
   def pop_acks(self) -> list[CmdAck]:
     acks, self.acks = self.acks, []
@@ -419,7 +448,7 @@ class FlexRayBoxSession:
     self.inventory_partial: dict[int, dict[int, InventoryEntry]] = {}
     self.inventory: dict[int, dict[int, InventoryEntry]] | None = None
     self.inventory_check: InventoryCheck | None = None
-    self.splice_watch: dict[int, tuple[int, int, int]] = {}  # target_id -> (last payload frame, echo count, since frame)
+    self.splice_watch: dict[int, tuple[int, int, int]] = {}  # payload id -> (last payload frame, echo count, since frame)
     self.splices_stalled: set[int] = set()
 
   @property
@@ -467,30 +496,33 @@ class FlexRayBoxSession:
     for problem in self.inventory_check.problems:
       carlog.warning("FlexRay box inventory: %s", problem)
 
-  def note_payload(self, frame: int, monitor: FlexRayBoxMonitor, target_id: int, payload: bytes) -> None:
-    """The car sent a mirrored payload for target_id this frame; see the class docstring."""
-    channel = next((ch for ch in self.config.channels if ch.target_id == target_id), None)
+  def note_payload(self, frame: int, monitor: FlexRayBoxMonitor, target_id: int, payload: bytes,
+                   payload_id: int = 0) -> None:
+    """The car sent a mirrored payload for target_id (on payload_id, if the channel has its own) this frame; see the
+    class docstring. The splice watch is per channel, keyed by the payload ID."""
+    tx_id = payload_id or target_id
+    channel = next((ch for ch in self.config.channels if ch.tx_id == tx_id), None)
     hb = monitor.heartbeat
     gated_out = (channel is not None and channel.gate_byte_offset is not None and
                  (channel.gate_byte_offset >= len(payload) or
                   payload[channel.gate_byte_offset] & channel.gate_mask != channel.gate_expect))
     if channel is None or gated_out or hb is None or not hb.injector:
-      self.splice_watch.pop(target_id, None)  # not expected to be spliced
+      self.splice_watch.pop(tx_id, None)  # not expected to be spliced
       return
-    echoes = monitor.injected.get(target_id, 0)
-    last = self.splice_watch.get(target_id)
+    echoes = monitor.injected_for(channel)
+    last = self.splice_watch.get(tx_id)
     if last is None or frame - last[0] > SPLICE_PAYLOAD_GAP or echoes != last[1]:
-      if last is not None and echoes != last[1] and target_id in self.splices_stalled:
-        self.splices_stalled.discard(target_id)
-        carlog.warning("FlexRay box: splices of frame %d resumed", target_id)
-      self.splice_watch[target_id] = (frame, echoes, frame)
+      if last is not None and echoes != last[1] and tx_id in self.splices_stalled:
+        self.splices_stalled.discard(tx_id)
+        carlog.warning("FlexRay box: splices of frame %d (payload id %d) resumed", target_id, tx_id)
+      self.splice_watch[tx_id] = (frame, echoes, frame)
       return
     since = last[2]
-    self.splice_watch[target_id] = (frame, echoes, since)
-    if frame - since >= SPLICE_TIMEOUT and target_id not in self.splices_stalled:
-      self.splices_stalled.add(target_id)
-      carlog.error("FlexRay box: injector on and payloads sent for frame %d, but nothing spliced for %.1f s",
-                   target_id, (frame - since) / 100)
+    self.splice_watch[tx_id] = (frame, echoes, since)
+    if frame - since >= SPLICE_TIMEOUT and tx_id not in self.splices_stalled:
+      self.splices_stalled.add(tx_id)
+      carlog.error("FlexRay box: injector on and payloads sent for frame %d (payload id %d), but nothing spliced for %.1f s",
+                   target_id, tx_id, (frame - since) / 100)
 
   def _send(self, frame: int, cmd: int, args: bytes) -> tuple[int, bytes, int]:
     self.inventory_rx = []

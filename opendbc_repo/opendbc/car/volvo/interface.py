@@ -68,15 +68,15 @@ class CarInterface(CarInterfaceBase):
     ret.radarUnavailable = Bus.radar not in DBC[candidate]
     ret.alphaLongitudinalAvailable = eucd or flexray_box
     if flexray_box and alpha_long:
-      # todo tgf 12/10/26: exercise ASDM injection through the FlexRay box
-      #  openpilot longitudinal stays off, so CarController copies the genuine accel request through unchanged
       ret.flags |= VolvoFlags.FLEXRAY_INJECT_DEV.value
+      ret.openpilotLongitudinalControl = True
+      ret.longitudinalActuatorDelay = 0.5
     if eucd:
       # OP long: stock ACC engages and owns the set speed; OP replaces FSM3
       ret.openpilotLongitudinalControl = alpha_long
       if ret.openpilotLongitudinalControl:
         ret.longitudinalActuatorDelay = 0.5  # FSM3 accel to aEgo delay
-        # Integral-only accel loop, the car brakes short of OP's request (route 89d)
+        # Integral-only accel loop, the car brakes short of OP's request
         ret.longitudinalTuning.kiBP = [0.]
         ret.longitudinalTuning.kiV = [0.2]
     ret.pcmCruise = True

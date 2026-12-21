@@ -45,13 +45,17 @@ def flexray(name, values, cycle, source=fb.SRC_ECU):
 
 
 def flexray_box_sources(identity, frame, *, cruise=True, heartbeat=True, cruise_frame=True, counter=None, blinker=None,
-                        pedal=None, lamps=None, asdm_step=2):
+                        pedal=None, lamps=None, asdm_step=2, speed=None):
   """bus 0/2 as on any SPA car; bus 1 is the FlexRay box: a 10 Hz heartbeat and forwarded frames 14, 10 and 20 at 50 Hz.
   blinker: None = no SWM frame, else 'left', 'right' or '' (SWM present, no indication).
   pedal: None = no VCU_STATUS_1C frame, else the accelerator pedal position in percent.
   lamps: None = no LIGHTS frame, else (left, right) turn signal lamp state.
-  asdm_step: forward ASDM every this many frames (its own clock, independent of the others)."""
+  asdm_step: forward ASDM every this many frames (its own clock, independent of the others).
+  speed: None = the default SPEED frame, else raw SPEED counts (m/s = counts * SPEED_TO_MS)."""
   result = [m for m in sources(identity, frame=frame) if m[2] != FLEXRAY_BOX_BUS]
+  if speed is not None:
+    mid = CANPacker('volvo_mid_1')
+    result = [mid.make_can_msg('SPEED', 0, {'SPEED': speed}) if m[0] == mid.make_can_msg('SPEED', 0, {})[0] else m for m in result]
   if heartbeat and frame % 10 == 0:
     result.append((fb.CANID_HEARTBEAT, fb.build_heartbeat((frame // 10) if counter is None else counter), FLEXRAY_BOX_BUS))
   if frame % 2 == 0:
@@ -117,7 +121,8 @@ def test_detection_sets_flags_and_safety_param(identity):
 
   cp_dev, _ = flexray_box_interface(identity, alpha=True)
   assert cp_dev.flags == VolvoFlags.FLEXRAY_BOX | VolvoFlags.FLEXRAY_INJECT_DEV
-  assert not cp_dev.openpilotLongitudinalControl
+  assert cp_dev.openpilotLongitudinalControl and cp_dev.longitudinalActuatorDelay == 0.5
+  assert list(cp_dev.longitudinalTuning.kiV) == [0.]
 
   cls = interfaces[identity]
   plain = cls.get_params(identity, gen_empty_fingerprint(), [], True, False, False)
@@ -362,11 +367,78 @@ def test_dev_injection_sends_one_payload_per_genuine_asdm_frame(asdm_step):
   assert sent_frames == [f for f in range(20, 320) if f % asdm_step == 0]  # in the update the frame arrived, never twice
 
 
+@pytest.mark.parametrize('alpha', (False, True))
+def test_flexray_long_set_speed_latches_at_engagement(alpha):
+  from opendbc.car.volvo.values import FLEXRAY_LONG_MIN_SET_SPEED
+  cp, ci = flexray_box_interface('POLESTAR_2', alpha=alpha)
+  lib = start_safety(cp)
+  # Never engaged: no set speed yet (0 reads as unset), so OP long doesn't plan
+  states, _ = run(ci, lib, car_control(enabled=False), 40, cruise=False, speed=5000)
+  assert states[-1].cruiseState.speed == 0
+  engage_v = states[-1].vEgo
+  assert engage_v > FLEXRAY_LONG_MIN_SET_SPEED
+
+  # Latched at the engaging update and held, even as the car then slows toward the stop
+  states, _ = run(ci, lib, car_control(), 10, start=40, speed=5000)
+  slowing, _ = run(ci, lib, car_control(), 30, start=50, speed=1000)
+  engaged = [s for s in states + slowing if s.cruiseState.enabled]
+  assert len(engaged) > 30 and engaged[-1].vEgo < engage_v / 2
+  assert all(s.cruiseState.speed == pytest.approx(engage_v if alpha else 0) for s in engaged)
+
+
+def test_flexray_long_set_speed_floor_at_low_speed():
+  from opendbc.car.volvo.values import FLEXRAY_LONG_MIN_SET_SPEED
+  cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
+  lib = start_safety(cp)
+  states, _ = run(ci, lib, car_control(enabled=False), 40, cruise=False, speed=200)
+  assert 0 < states[-1].vEgo < FLEXRAY_LONG_MIN_SET_SPEED  # crawling: engaging here would leave OP nothing to plan to
+  states, _ = run(ci, lib, car_control(), 2, start=40, speed=200)
+  assert states[-1].cruiseState.speed == pytest.approx(FLEXRAY_LONG_MIN_SET_SPEED)
+  assert FLEXRAY_LONG_MIN_SET_SPEED == pytest.approx(4.4704)  # 10 mph
+
+
+@pytest.mark.parametrize('op_accel, expected', ((-2.0, -2.0), (1.5, GENUINE_ASDM['ASDM_ACCEL_DECEL_REQUEST'])))
+def test_long_active_brakes_harder_but_never_accelerates_past_stock(op_accel, expected):
+  cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
+  lib = start_safety(cp)
+  run(ci, lib, car_control(enabled=False), 20)
+  cc = car_control()
+  cc.longActive = True
+  cc.actuators.accel = op_accel
+  _, sent = run(ci, lib, cc, 20, start=20)
+  asdm = [m for m in sent if m[0] == 0x0A]
+  assert asdm
+  from opendbc.can import CANParser
+  parser = CANParser('volvo_flexray_generated', [('ASDM', float('nan'))], FLEXRAY_BOX_BUS)
+  for _, data, _ in asdm:
+    parser.update([(1, [(10, data, FLEXRAY_BOX_BUS)])])
+    assert parser.vl['ASDM']['ASDM_ACCEL_DECEL_REQUEST'] == expected
+
+
 def test_dev_injection_needs_engagement():
   cp, ci = flexray_box_interface('POLESTAR_2', alpha=True)
   lib = start_safety(cp)
   _, sent = run(ci, lib, car_control(enabled=False), 200)
   assert not any(m[0] == 0x0A for m in sent)
+
+
+@pytest.mark.parametrize('accel', (0.0, 1.0, -1.5, -3.5, 2.0, 0.0078125))
+def test_asdm_repack_is_byte_exact(accel):
+  """The injected frame is rebuilt from the parsed signals, so the packed signals must tile frame 10 exactly:
+  anything missing leaves zeroed bits, and any extra signal of another cycle index overlaps these and writes
+  stale bits over the accel request (DBC frame 10 also describes index 1)."""
+  from opendbc.can import CANParser
+  from opendbc.car.volvo.volvocan import create_asdm_message
+  parser = CANParser('volvo_flexray_generated', [('ASDM', float('nan'))], FLEXRAY_BOX_BUS)
+  for genuine in (bytes(range(32)), bytes(range(255, 223, -1)), bytes(32), b'\xff' * 32):
+    parser.update([(1, [(10, genuine, FLEXRAY_BOX_BUS)])])
+    vl = dict(parser.vl['ASDM'])
+    _, repacked, _ = create_asdm_message(FLEXRAY, vl, accel, FLEXRAY_BOX_BUS)
+    parser.update([(2, [(10, repacked, FLEXRAY_BOX_BUS)])])
+    assert parser.vl['ASDM']['ASDM_ACCEL_DECEL_REQUEST'] == accel
+    # every byte but the accel request (8, 9), the tail checksum (29) and the tail counter (31) survives
+    untouched = [i for i in range(32) if i not in (8, 9, 29, 31)]
+    assert [repacked[i] for i in untouched] == [genuine[i] for i in untouched]
 
 
 @pytest.mark.parametrize('accel, raw', ((-3.5, -448), (2.0, 256), (-5.0, -448), (3.0, 256), (0.0, 0)))

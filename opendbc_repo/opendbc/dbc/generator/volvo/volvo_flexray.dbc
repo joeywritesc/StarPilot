@@ -1,5 +1,12 @@
 CM_ "IMPORT ../flexray/_flexray_box.dbc";
 
+BO_ 4 NEW_MSG_4: 32 XXX
+ SG_ NEW_SIGNAL_1 : 22|1@0+ (1,0) [0|1] "" XXX
+
+BO_ 8 NEW_MSG_8: 32 XXX
+ SG_ NEW_SIGNAL_2 : 17|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_1 : 22|1@0+ (1,0) [0|1] "" XXX
+
 BO_ 10 ASDM: 32 XXX
  SG_ ENABLE_BIT : 7|1@0+ (1,0) [0|1] "" XXX
  SG_ FORWARDED_BYTES_1 : 6|23@0+ (1,0) [0|8388607] "" XXX
@@ -17,6 +24,12 @@ BO_ 10 ASDM: 32 XXX
  SG_ TAIL_CHECKSUM : 239|8@0+ (1,0) [0|255] "" XXX
  SG_ FORWARDED_BYTES_8 : 247|12@0+ (1,0) [0|4095] "" XXX
  SG_ TAIL_COUNTER : 251|4@0+ (1,0) [0|15] "" XXX
+ SG_ PARKING_SENSORS_ACTIVE : 65|1@0+ (1,0) [0|1] "" XXX
+ SG_ PARKING_SENSOR_WARNING_MAYBE : 69|1@0+ (1,0) [0|1] "" XXX
+ SG_ PARKING_SENSOR_4 : 105|10@0- (1,0) [0|1023] "" XXX
+ SG_ PARKING_SENSOR_3 : 169|10@0- (1,0) [0|1023] "" XXX
+ SG_ PARKING_SENSOR_2 : 185|10@0- (1,0) [0|1023] "" XXX
+ SG_ PARKING_SENSOR_1 : 201|10@0- (1,0) [0|1023] "" XXX
 
 BO_ 14 VCU_STATUS_0E: 32 XXX
  SG_ BRAKE_PRESSED : 7|2@0+ (1,0) [0|3] "" XXX
@@ -29,14 +42,38 @@ BO_ 14 VCU_STATUS_0E: 32 XXX
  SG_ STEER : 190|15@0- (1,0) [0|32767] "" XXX
  SG_ STEER_2 : 205|14@0- (1,0) [0|16383] "" XXX
 
+BO_ 18 NEW_MSG_12: 32 XXX
+ SG_ CRUISE_BUTTON_TOGGLE_OFF : 5|1@0+ (1,0) [0|1] "" XXX
+ SG_ CRUISE_BUTTON_TOGGLE_ON : 22|1@0+ (1,0) [0|1] "" XXX
+ SG_ SPEED_MPH : 46|7@0+ (1,0) [0|127] "" XXX
+
+BO_ 19 GPS_MAYBE: 32 XXX
+ SG_ NEW_SIGNAL_2 : 15|16@0+ (1,0) [0|65535] "" XXX
+ SG_ NEW_SIGNAL_1 : 31|16@0+ (1,0) [0|65535] "" XXX
+ SG_ ELEVATION : 62|18@0+ (1,0) [0|262143] "" XXX
+ SG_ NEW_SIGNAL_3 : 94|17@0+ (1,0) [0|131071] "" XXX
+ SG_ SPEED : 116|21@0+ (1,0) [0|2097151] "" XXX
+ SG_ NEW_SIGNAL_4 : 160|32@0+ (1,0) [0|4294967295] "" XXX
+
 BO_ 20 SWM: 32 XXX
+ SG_ STEERING_WHEEL_HEATER : 33|7@0+ (1,0) [0|127] "" XXX
+ SG_ STEERING_WHEEL_TEMPERATURE : 53|6@0+ (1,0) [0|63] "" XXX
+ SG_ STEERING_WHEEL_TEMPERATURE_2 : 61|6@0+ (1,0) [0|63] "" XXX
  SG_ LEFT_SIGNAL_ACTIVE : 74|1@0+ (1,0) [0|1] "" XXX
  SG_ RIGHT_SIGNAL_ACTIVE : 75|1@0+ (1,0) [0|1] "" XXX
+ SG_ TURN_SIGNAL_RELATED : 94|1@0+ (1,0) [0|1] "" XXX
+ SG_ TURN_SIGNAL_ACTIVE_INV : 95|1@0+ (1,0) [0|1] "" XXX
  SG_ LEFT_SIGNAL_PRESSED : 102|1@0+ (1,0) [0|1] "" XXX
  SG_ RIGHT_SIGNAL_PRESSED : 103|1@0+ (1,0) [0|1] "" XXX
 
 BO_ 22 NEW_MSG_16: 32 XXX
  SG_ CRUISE_RELATED : 6|15@0- (1,0) [0|32767] "" XXX
+
+BO_ 26 NEW_MSG_1A: 32 XXX
+ SG_ NEW_SIGNAL_1 : 79|8@0+ (1,0) [0|255] "" XXX
+ SG_ NEW_SIGNAL_3 : 85|8@0+ (1,0) [0|255] "" XXX
+ SG_ NEW_SIGNAL_2 : 98|11@0+ (1,0) [0|2047] "" XXX
+ SG_ NEW_SIGNAL_4 : 231|13@0+ (1,0) [0|8191] "" XXX
 
 BO_ 28 VCU_STATUS_1C: 32 XXX
  SG_ ACCEL_PEDAL : 6|15@0+ (0.00390625,0) [0|0] "%" XXX
@@ -46,13 +83,111 @@ BO_ 28 VCU_STATUS_1C: 32 XXX
  SG_ SPEED : 157|14@0- (1,0) [0|16383] "" XXX
 
 BO_ 30 LIGHTS: 32 XXX
- SG_ BRAKE_LAMP : 19|12@0+ (1,0) [0|4095] "" XXX
+ SG_ BRAKE_PEDAL : 22|15@0+ (1,0) [0|32767] "" XXX
  SG_ LEFT_SIGNAL_LAMP : 32|1@0+ (1,0) [0|1] "" XXX
  SG_ RIGHT_SIGNAL_LAMP : 33|1@0+ (1,0) [0|1] "" XXX
+ SG_ BATTERY_TEMPERATURE : 118|7@0+ (1,0) [0|127] "" XXX
+
+BO_ 31 RADAR_INFO: 32 XXX
+ SG_ FORWARDED_BITS_1 : 7|7@0+ (1,0) [0|127] "" XXX
+ SG_ NEW_SIGNAL_4 : 0|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_2 : 15|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_3 : 13|2@0+ (1,0) [0|3] "" XXX
+ SG_ NEW_SIGNAL_3 : 14|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_2 : 11|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_4 : 10|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_7 : 9|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_5 : 8|5@0+ (1,0) [0|31] "" XXX
+ SG_ HAS_LEAD_VEHICLE_INV : 16|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_6 : 17|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_6 : 18|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_8 : 19|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_7 : 31|1@0+ (1,0) [0|1] "" XXX
+ SG_ LEAD_VEHICLE_SPEED : 30|7@0+ (1,0) [0|127] "km/h" XXX
+ SG_ FORWARDED_BITS_8 : 39|11@0+ (1,0) [0|2047] "" XXX
+ SG_ NEW_SIGNAL_1 : 44|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_9 : 43|12@0+ (1,0) [0|4095] "" XXX
+ SG_ NEW_SIGNAL_15 : 63|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_14 : 62|7@0+ (1,0) [0|127] "" XXX
+ SG_ FORWARDED_BITS_10 : 71|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_5 : 70|2@0+ (1,0) [0|3] "" XXX
+ SG_ NEW_SIGNAL_9 : 68|5@0+ (1,0) [0|31] "" XXX
+ SG_ FORWARDED_BITS_11 : 79|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_10 : 78|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_11 : 77|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_12 : 76|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_12 : 75|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_13 : 74|1@0+ (1,0) [0|1] "" XXX
+ SG_ NEW_SIGNAL_13 : 73|2@0+ (1,0) [0|3] "" XXX
+ SG_ FORWARDED_BITS_14 : 87|48@0+ (1,0) [0|281474976710655] "" XXX
+ SG_ FORWARDED_BITS_15 : 135|48@0+ (1,0) [0|281474976710655] "" XXX
+ SG_ FORWARDED_BITS_16 : 183|48@0+ (1,0) [0|281474976710655] "" XXX
+ SG_ FORWARDED_BITS_17 : 231|32@0+ (1,0) [0|4294967295] "" XXX
+
+BO_ 32 RADAR_INFO_2: 32 XXX
+ SG_ FORWARDED_BITS_1 : 7|48@0+ (1,0) [0|281474976710655] "" XXX
+ SG_ FORWARDED_BITS_2 : 55|18@0+ (1,0) [0|262143] "" XXX
+ SG_ N4_I1_NEW_SIGNAL_3 : 69|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_3 : 68|7@0+ (1,0) [0|127] "" XXX
+ SG_ N8_I2_HAS_LEAD : 77|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_4 : 76|25@0+ (1,0) [0|33554431] "" XXX
+ SG_ N8_I2_NEW_SIGNAL_2 : 99|1@0+ (1,0) [0|1] "" XXX
+ SG_ N8_I2_NEW_SIGNAL_7 : 98|1@0+ (1,0) [0|1] "" XXX
+ SG_ N8_I2_LEAD_VEHICLE_DISTANCE : 97|10@0- (1,0) [0|1023] "" XXX
+ SG_ FORWARDED_BITS_5 : 119|2@0+ (1,0) [0|3] "" XXX
+ SG_ N8_I2_NEW_SIGNAL_6 : 117|6@0+ (1,0) [0|63] "" XXX
+ SG_ FORWARDED_BITS_6 : 127|12@0+ (1,0) [0|4095] "" XXX
+ SG_ N8_I2_DISALLOW_CRUISE : 131|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_7 : 130|18@0+ (1,0) [0|262143] "" XXX
+ SG_ N4_I1_LEAD_VEHICLE_DISTANCE : 144|10@0+ (1,0) [0|1023] "" XXX
+ SG_ FORWARDED_BITS_8 : 166|15@0+ (1,0) [0|32767] "" XXX
+ SG_ N4_I1_CANCEL_CRUISE : 183|1@0+ (1,0) [0|1] "" XXX
+ SG_ N4_I1_CANCEL_CRUISE_INV : 182|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_9 : 181|30@0+ (1,0) [0|1073741823] "" XXX
+ SG_ N4_I1_STANDSTILL : 215|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_10 : 214|7@0+ (1,0) [0|127] "" XXX
+ SG_ N4_I1_CHECKSUM_1 : 223|8@0+ (1,0) [0|255] "" XXX
+ SG_ FORWARDED_BITS_11 : 231|4@0+ (1,0) [0|15] "" XXX
+ SG_ N4_I1_COUNTER : 227|4@0+ (1,0) [0|15] "" XXX
+ SG_ FORWARDED_BITS_12 : 239|10@0+ (1,0) [0|1023] "" XXX
+ SG_ N4_I1_NEW_SIGNAL_1 : 245|1@0+ (1,0) [0|1] "" XXX
+ SG_ FORWARDED_BITS_13 : 244|5@0+ (1,0) [0|31] "" XXX
+ SG_ N4_I1_CHECKSUM_2 : 255|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 35 IMU: 32 XXX
+ SG_ ACCELERATION_FORWARD : 23|15@0- (1,0) [0|32767] "" XXX
+ SG_ ACCELERATION_LEFT_RIGHT : 38|15@0- (1,0) [0|32767] "" XXX
+ SG_ ACCELERATION_VERTICAL : 50|10@0- (1,0) [0|1023] "" XXX
+ SG_ IS_VERTICAL_ACCEL_POSITIVE : 51|1@0+ (1,0) [0|1] "" XXX
+ SG_ ACCELERATION_VERTICAL_2 : 71|16@0- (1,0) [0|65535] "" XXX
+ SG_ STEER_2 : 87|16@0- (1,0) [0|65535] "" XXX
+ SG_ STEER : 119|16@0- (1,0) [0|65535] "" XXX
+ SG_ NEW_SIGNAL_1 : 135|13@0- (1,0) [0|8191] "" XXX
+ SG_ ACCELERATION_FORWARD_2 : 167|15@0- (1,0) [0|32767] "" XXX
+ SG_ NEW_SIGNAL_2 : 183|15@0- (1,0) [0|32767] "" XXX
+ SG_ NEW_SIGNAL_3 : 199|16@0- (1,0) [0|65535] "" XXX
+ SG_ NEW_SIGNAL_4 : 215|15@0- (1,0) [0|32767] "" XXX
+
+BO_ 38 NEW_MSG_26: 32 XXX
+ SG_ NEW_SIGNAL_1 : 15|16@0- (1,0) [0|65535] "" XXX
+ SG_ NEW_SIGNAL_2 : 31|16@0- (1,0) [0|65535] "" XXX
+ SG_ NEW_SIGNAL_3 : 47|16@0- (1,0) [0|65535] "" XXX
+
+BO_ 43 GPS_MAYBE_2: 32 XXX
+ SG_ NEW_SIGNAL_1 : 34|19@0+ (1,0) [0|524287] "" XXX
+ SG_ NEW_SIGNAL_2 : 70|23@0+ (1,0) [0|8388607] "" XXX
+
+BO_ 44 NEW_MSG_2C: 32 XXX
+ SG_ NEW_SIGNAL_1 : 110|23@0+ (1,0) [0|8388607] "" XXX
+ SG_ NEW_SIGNAL_2 : 129|18@0- (1,0) [0|262143] "" XXX
 
 BO_ 48 NEW_MSG_30: 32 XXX
  SG_ ACCEL_DECEL_CORRELATED : 45|14@0- (1,0) [0|16383] "" XXX
  SG_ INV_ACCEL_DECEL_CORRELATED : 71|8@0+ (1,0) [0|255] "" XXX
+
+BO_ 50 NEW_MSG_32: 32 XXX
+ SG_ NEW_SIGNAL_1 : 189|14@0- (1,0) [0|16383] "" XXX
+ SG_ IS_POSITIVE : 190|1@0+ (1,0) [0|1] "" XXX
 
 BO_ 55 NEW_MSG_37: 32 XXX
  SG_ STEER : 221|14@0+ (0.1,-819.2) [0|0] "deg" XXX
@@ -67,10 +202,28 @@ CM_ SG_ 10 ASDM_ACCEL_DECEL_REQUEST "MUXED_4_INDEX_0 (cycle % 4 == 0). Accelerat
 CM_ SG_ 10 ASDM_ACCEL_DECEL_AUX_A "MUXED_4_INDEX_0. Unknown meaning, likely a limit/tolerance paired with the request: -90 idle, -100 standstill hold, -20..-50 during ACC braking, +212 during driver braking";
 CM_ SG_ 10 PADDING "always 1";
 CM_ SG_ 10 ASDM_ACCEL_DECEL_AUX_B "MUXED_4_INDEX_0. Appears to qualify the request: 50-75 when the car tracks ASDM_ACCEL_DECEL_REQUEST, 130/150/2xx when it does not, 100 at standstill hold, 300 near a stop.";
+CM_ SG_ 10 PARKING_SENSORS_ACTIVE "MUXED_4_INDEX_1. Overlaps the index-0 signals above: only one index's signals are meaningful for any given frame, and openpilot only ever sees index 0 (the subscription is cycle % 4 == 0).";
+CM_ SG_ 10 PARKING_SENSOR_WARNING_MAYBE "MUXED_4_INDEX_1";
+CM_ SG_ 10 PARKING_SENSOR_1 "MUXED_4_INDEX_1";
+CM_ SG_ 10 PARKING_SENSOR_2 "MUXED_4_INDEX_1";
+CM_ SG_ 10 PARKING_SENSOR_3 "MUXED_4_INDEX_1";
+CM_ SG_ 10 PARKING_SENSOR_4 "MUXED_4_INDEX_1";
 CM_ SG_ 20 LEFT_SIGNAL_ACTIVE "Steady for the whole indication";
 CM_ SG_ 20 RIGHT_SIGNAL_ACTIVE "Steady for the whole indication";
 CM_ SG_ 28 SPEED "0.01 km/h per bit. 14 bits signed tops out at 81.9 km/h, so the width is probably wrong; re-check before use.";
-CM_ SG_ 30 BRAKE_INTENSITY "MUXED_2_INDEX_0";
+CM_ SG_ 30 BRAKE_PEDAL "MUXED_2_INDEX_0";
 CM_ SG_ 30 LEFT_SIGNAL_LAMP "MUXED_2_INDEX_0. Lamp flash state, 800 ms period while the left indicator is on: 380 ms on / 420 ms off; hazards 300 ms on / 500 ms off";
 CM_ SG_ 30 RIGHT_SIGNAL_LAMP "MUXED_2_INDEX_0. Lamp flash state, 800 ms period while the right indicator is on: 380 ms on / 420 ms off; hazards 300 ms on / 500 ms off";
+CM_ BO_ 31 "Muxed N=2; the lead-vehicle signals below are index 0 (cycle % 2 == 0). FORWARDED_BITS_* cover every other bit so openpilot can rebuild the frame byte for byte, see volvocan.create_radar_info_message.";
+CM_ SG_ 31 HAS_LEAD_VEHICLE_INV "MUXED_2_INDEX_0. 0 while the radar tracks a lead vehicle.";
+CM_ SG_ 31 LEAD_VEHICLE_SPEED "MUXED_2_INDEX_0. Lead vehicle speed, 0 with no lead.";
+CM_ SG_ 35 ACCELERATION_FORWARD "N=2 I=1";
+CM_ SG_ 35 ACCELERATION_LEFT_RIGHT "N=2 I=1";
+CM_ BO_ 32 "Muxed. N8_I2_* signals are in cycles where cycle % 8 == 2, N4_I1_* where cycle % 4 == 1. FORWARDED_BITS_* cover every other bit so openpilot can rebuild the frame byte for byte.";
+CM_ SG_ 32 N4_I1_CHECKSUM_1 "CRC-8 (poly 0x1D, init 0, xorout 0x1B) over bytes 28 and 29 only, so it follows the counter and not the distance fields.";
+CM_ SG_ 32 N4_I1_CANCEL_CRUISE "Set (with N4_I1_CANCEL_CRUISE_INV clear) in the radar frame 17-57 ms before cruise drops with \"no lead vehicle\"; stays set about 1.1 s. 6/6 cancels, routes 66 and 68.";
+CM_ SG_ 32 N4_I1_CANCEL_CRUISE_INV "Inverse of N4_I1_CANCEL_CRUISE (0x40 normal, 0x80 cancelling in byte 22).";
+CM_ SG_ 32 N4_I1_COUNTER "Counts 0..14 (15 is skipped); the high nibble of the same byte is constant 1.";
+CM_ SG_ 32 N4_I1_CHECKSUM_2 "Not a checksum of the frame: identical bytes 0-30 carry different values here, and it does not follow the cycle number. Forward it untouched.";
 VAL_ 22 CRUISE_RELATED 14848 "OFF";
+VAL_ 32 N8_I2_LEAD_VEHICLE_DISTANCE -4 "NO LEAD";

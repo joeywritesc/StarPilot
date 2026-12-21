@@ -23,13 +23,14 @@ class VolvoSafetyFlags(IntFlag):
 
 
 class VolvoFlags(IntFlag):
-  FLEXRAY_BOX = 1
-  FLEXRAY_INJECT_DEV = 2  # dev: inject ASDM through the FlexRay box (the alpha longitudinal toggle), see interface.py
+  FLEXRAY_BOX = 1         # read only
+  FLEXRAY_INJECT_DEV = 2  # write (long)
 
 
 FLEXRAY_BOX_BUS = 1
 FLEXRAY_ASDM = 10
 FLEXRAY_ASDM_TRIGGER = 8  # vehicle side, the last frame before ASDM in every cycle (slot 9 is empty)
+FLEXRAY_LONG_MIN_SET_SPEED = 10 * CV.MPH_TO_MS
 FLEXRAY_VCU_STATUS_0E = 14
 FLEXRAY_SWM = 20
 FLEXRAY_VCU_STATUS_1C = 28

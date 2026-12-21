@@ -108,9 +108,15 @@ def create_lca_4_message(packer, msg_lca_4: dict):
   }
   return packer.make_can_msg('LCA_4', 2, values)
 
+ASDM_INDEX_0_SIGNALS = ('ENABLE_BIT', 'FORWARDED_BYTES_1', 'FORWARDED_BYTES_2', 'ENABLE_BIT_2', 'FORWARDED_BYTES_3',
+                      'ASDM_ACCEL_DECEL_REQUEST', 'ASDM_ACCEL_DECEL_AUX_A', 'PADDING', 'ASDM_ACCEL_DECEL_AUX_B',
+                      'FORWARDED_BYTES_4', 'FORWARDED_BYTES_5', 'FORWARDED_BYTES_6', 'FORWARDED_BYTES_7',
+                      'TAIL_CHECKSUM', 'FORWARDED_BYTES_8', 'TAIL_COUNTER')
+
+
 def create_asdm_message(packer, msg_asdm: dict, accel: float, bus: int):
   """ASDM (FlexRay 0x0A) - splices accel/decel into forwarded FlexRay frame"""
-  values = msg_asdm | {'ASDM_ACCEL_DECEL_REQUEST': accel}
+  values = {name: msg_asdm[name] for name in ASDM_INDEX_0_SIGNALS} | {'ASDM_ACCEL_DECEL_REQUEST': accel}
   counter = int(msg_asdm['TAIL_COUNTER'])
   if 0 <= counter < ASDM_COUNTER_MOD:
     next_counter = (counter + 1) % ASDM_COUNTER_MOD

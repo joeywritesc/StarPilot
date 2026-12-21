@@ -4,7 +4,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.flexray_box import FlexRayBoxMonitor
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.volvo.helpers import RackAcceptanceMonitor, pscm_status_supported
-from opendbc.car.volvo.values import CAR, DBC, FLEXRAY_BOX_BUS, VolvoC1PlatformConfig, VolvoFlags
+from opendbc.car.volvo.values import CAR, DBC, FLEXRAY_BOX_BUS, FLEXRAY_LONG_MIN_SET_SPEED, VolvoC1PlatformConfig, VolvoFlags
 
 GearShifter = structs.CarState.GearShifter
 TransmissionType = structs.CarParams.TransmissionType
@@ -28,6 +28,7 @@ class CarState(CarStateBase):
     super().__init__(CP)
     self.is_c1 = isinstance(CAR(CP.carFingerprint).config, VolvoC1PlatformConfig)
     self.flexray_box = bool(CP.flags & VolvoFlags.FLEXRAY_BOX)
+    self.flexray_long = bool(CP.flags & VolvoFlags.FLEXRAY_INJECT_DEV)
     if self.flexray_box:
       self.flexray_box_monitor = FlexRayBoxMonitor(FLEXRAY_BOX_BUS)
     self.msg_asdm = {}
@@ -35,6 +36,8 @@ class CarState(CarStateBase):
     self.flexray_frame_age = dict.fromkeys(("VCU_STATUS_0E", "VCU_STATUS_1C", "ASDM", "SWM", "LIGHTS"), FLEXRAY_FRAME_MAX_AGE)
     self.signal_lamps: tuple[bool, bool] | None = None # (left, right) turn signal lamp state
     self.gas_pressed_prev = False
+    self.cruise_enabled_prev = False
+    self.flexray_set_speed = 0.0  # todo tgf 12/19/26: latched at engagement, find cruise set speed on flexray bus
     self.dispatch_lca_2_msg = False
     self.msg_pscm = {}
     self.msg_lca = {}
@@ -114,7 +117,11 @@ class CarState(CarStateBase):
 
     self.gas_pressed_prev = ret.gasPressed
     ret.cruiseState.available = True  # TODO: Determine actual availability
-    ret.cruiseState.speed = 0  # TODO: Find cruise set speed
+    # todo tgf 12/19/26: the spa set speed isn't decoded, latch the speed cruise engaged at
+    if ret.cruiseState.enabled and not self.cruise_enabled_prev:
+      self.flexray_set_speed = max(ret.vEgo, FLEXRAY_LONG_MIN_SET_SPEED)
+    self.cruise_enabled_prev = ret.cruiseState.enabled
+    ret.cruiseState.speed = self.flexray_set_speed if self.flexray_long else 0
     ret.cruiseState.nonAdaptive = False
     ret.cruiseState.standstill = ret.standstill # TODO: Find cruise control standstill signal
 

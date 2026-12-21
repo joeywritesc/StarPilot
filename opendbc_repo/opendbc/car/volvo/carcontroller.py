@@ -47,13 +47,10 @@ class CarController(CarControllerBase):
     if not self.flexray_box:
       return []
     sends = self.flexray_box_session.update(self.frame, CS.flexray_box_monitor, self.flexray_inject_dev)
-    # One payload per genuine ASDM frame, sent as it arrives: built from the newest frame, it carries the right next
-    # tail counter and reaches the FlexRay box before the frame it is spliced into (a fixed schedule could send two
-    # from the same frame).
     if (self.flexray_inject_dev and CC.enabled and CS.flexray_box_monitor.present and CS.msg_asdm and
         CS.asdm_received):
-      # todo tgf 12/10/26: openpilotLongitudinalControl is off on this branch, so this copies the genuine request through
-      accel = CC.actuators.accel if CC.longActive else CS.msg_asdm['ASDM_ACCEL_DECEL_REQUEST']
+      stock_accel = CS.msg_asdm['ASDM_ACCEL_DECEL_REQUEST']
+      accel = min(CC.actuators.accel, stock_accel) if CC.longActive else stock_accel # OP may only brake harder than stock ACC
       accel = float(np.clip(accel, CarControllerParams.ASDM_ACCEL_MIN, CarControllerParams.ASDM_ACCEL_MAX))
       msg = create_asdm_message(self.flexray_packer, CS.msg_asdm, accel, FLEXRAY_BOX_BUS)
       self.flexray_box_session.note_payload(self.frame, CS.flexray_box_monitor, FLEXRAY_ASDM, msg[1])
