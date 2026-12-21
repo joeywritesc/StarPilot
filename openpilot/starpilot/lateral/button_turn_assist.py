@@ -20,6 +20,7 @@ READ_FRAMES = 5             # look for a tap at 20 Hz
 # Hands resting on a wheel that turns by itself read as a light push the other way (up to 5-6 in 17 logged turns, the wheel
 # still turning in); real corrections went past 7. Same threshold as the car's own driver override.
 OPPOSING_TORQUE = CarControllerParams.LCA_AUTH_OVERRIDE_ENTER
+REFUSED_TORQUE = 6.        # above this it was a correction: stay off until the next tap instead of pulling back in
 RELEASE_RATE = .3           # 1/m per second: when the assist lets go, its share fades instead of dropping in one frame
 
 
@@ -30,6 +31,7 @@ class ButtonTurnAssist:
     self.assist = ModelTurnAssist(lead_min_speed=LEAD_MIN_SPEED, lead_full_speed=LEAD_FULL_SPEED)
     self.frame = 0
     self.request = None
+    self.refused = None  # id of the tap the driver steered against
     self.extra = 0.  # what the assist adds to the model's curvature; right is positive
 
   def reset(self):
@@ -52,13 +54,16 @@ class ButtonTurnAssist:
         self.request = request
     self.frame += 1
 
-    side = self.request.direction if self.request is not None else turn_request.NONE
+    active = self.request is not None and self.request.id != self.refused
+    side = self.request.direction if active else turn_request.NONE
     # DRIVER_INPUT on this car is positive for a push to the right (torque and wheel direction disagreed with openpilot's
     # left-positive convention in every hard push of two drives), so flip it for the assist.
     torque = -CS.steeringTorque
     helping = side or (math.copysign(1., self.extra) if self.extra else 0.)
     if torque * helping > OPPOSING_TORQUE:
       # the driver steers the other way: let go at once, no fade
+      if torque * helping > REFUSED_TORQUE and self.request is not None:
+        self.refused = self.request.id
       self.assist.reset()
       self.extra = 0.
       return desired

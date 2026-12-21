@@ -233,3 +233,30 @@ def test_the_old_side_never_outlasts_a_new_weaker_tap(rig, monkeypatch):
   rig.tap(tr.LEFT)
   monkeypatch.setattr(rig.assist.assist, 'update', lambda cs, model, cc, desired, turn_admitted: desired - .005)
   assert rig.run(bta.READ_FRAMES) == pytest.approx(-.005)
+
+
+@pytest.mark.parametrize('side', (tr.LEFT, tr.RIGHT))
+@pytest.mark.parametrize('interrupted', (False, True))
+def test_after_a_correction_it_stays_off_until_the_next_tap(rig, side, interrupted):
+  rig.plan(side)
+  rig.tap(side)
+  assert rig.run() * side > .02
+  rig.cs.steeringPressed, rig.cs.steeringTorque = True, -7. * side
+  assert rig.frame() == 0.
+  rig.cs.steeringPressed, rig.cs.steeringTorque = False, 0.
+  if interrupted:  # a stop or a steering dropout must not forget the correction
+    rig.cs.standstill = True
+    rig.frame()
+    rig.cs.standstill = False
+  assert rig.run(100) == 0.
+  rig.tap(side)
+  assert rig.run() * side > .02
+
+
+def test_a_brief_firm_drag_only_pauses_it(rig):
+  rig.tap(tr.RIGHT)
+  assert rig.run() > .02
+  rig.cs.steeringPressed, rig.cs.steeringTorque = True, -6.
+  assert rig.frame() == 0.
+  rig.cs.steeringPressed, rig.cs.steeringTorque = False, 0.
+  assert rig.run() > .02
