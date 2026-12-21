@@ -102,6 +102,12 @@ ROUTE_DONE = (118, 104, 150, 200)
 GLASS = (8, 12, 20, 132)
 SOURCE_LABELS = {"comma": "Comma GPS", "car": "Car GPS", "phone": "Phone GPS"}
 REFERENCE_M_PER_PX = 1.4
+FULLSCREEN_ZOOM = 0.6        # the full-screen map shows closer streets instead of a wider area
+FULLSCREEN_TEXT = 60
+FULLSCREEN_ROUTE = 1.7       # a bolder route line
+FULLSCREEN_ROADS = (120, 128, 145, 255)   # quieter roads, so the route and the numbers over them stand out
+FULLSCREEN_MESSAGE = (1000, 240, 1.7)     # width, bottom edge above the screen's, text scale: between the turn buttons
+FULLSCREEN_CREDIT = 170      # Google's credit, above the row of controls at the bottom
 
 
 def premultiplied(color: Sequence[int], alpha_scale: float = 1.0) -> rl.Color:
@@ -267,7 +273,7 @@ def build_canvas(request: CanvasRequest, tiles: dict[TileKey, RoadTile], latitud
   return geometry
 
 
-def route_guidance(route, request: CanvasRequest, latitude: float):
+def route_guidance(route, request: CanvasRequest, latitude: float, emphasis: float = 1.0):
   """Build only the remaining route; the road canvas never bakes in a driven tail."""
   if route is None or len(route) < 2:
     return []
@@ -280,7 +286,7 @@ def route_guidance(route, request: CanvasRequest, latitude: float):
     points = np.empty(route.shape, np.float32)
     points[:, 0] = (route[:, 0] - center[0]) * scale + request.side / 2
     points[:, 1] = (route[:, 1] - center[1]) * scale + request.side / 2
-  width_scale = request.supersample * min(1.35, max(0.7, math.sqrt(REFERENCE_M_PER_PX / request.m_per_px)))
+  width_scale = emphasis * request.supersample * min(1.35, max(0.7, math.sqrt(REFERENCE_M_PER_PX / request.m_per_px)))
   bounds = (-8.0, -8.0, request.side + 8.0, request.side + 8.0)
   # Every frame draws these strips: keep only the stretches that can reach the canvas, widest line included.
   reach = 8.0 + 17.0 * width_scale / 2
@@ -581,6 +587,7 @@ class MapOverlay:
     self._latitude = 0.0
     self._bearing = 0.0
     self.north_up = False
+    self.fullscreen = False                       # the map is the whole car screen, drawn at a reduced size and scaled up
     self._heading_target = 0.0                    # smoothed GPS or route heading the map rotates toward
     self._turning = False
     self._has_heading = False
@@ -663,6 +670,8 @@ class MapOverlay:
     maneuver = data.maneuver_distance_m if data.navigation_active else None
     guided = data.navigation_active and self._route_world is not None
     target_zoom = zoom_target(fix.speed, maneuver, stopped_s, guided) if math.isfinite(fix.speed) else self._m_per_px
+    if self.fullscreen:
+      target_zoom *= FULLSCREEN_ZOOM
     self._m_per_px += (target_zoom - self._m_per_px) * min(1.0, dt * 0.8)
 
   def _track_name(self, name: str, now: float) -> None:
@@ -714,6 +723,8 @@ class MapOverlay:
     return math.hypot(width / 2, height * max(CAR_ANCHOR, 1 - CAR_ANCHOR))
 
   def _supersample(self) -> float:
+    if self.fullscreen:
+      return RASTER_SUPERSAMPLE
     return RASTER_SUPERSAMPLE if self.raster is not None and self.raster.active else SUPERSAMPLE
 
   def _canvas_side(self, width: int, height: int) -> int:
@@ -905,7 +916,7 @@ class MapOverlay:
           slack = GUIDANCE_SLACK_PX * self._m_per_px / meters_per_tile(self._latitude)
           if self._guidance_key != id(request) or moved > slack:
             _, ahead = split_route(self._route_world, self._world)
-            self._route_layers = route_guidance(ahead, request, self._latitude)
+            self._route_layers = route_guidance(ahead, request, self._latitude, FULLSCREEN_ROUTE if self.fullscreen else 1.0)
             self._guidance_key = id(request)
             self._guidance_at = self._world
           rl.rl_push_matrix()
@@ -921,11 +932,13 @@ class MapOverlay:
             rl.rl_pop_matrix()
           if self.status == "live":
             self._puck(anchor.x, anchor.y)
-          self._compass(width, height)
+          if not self.fullscreen:                             # the speed and limit sit in that corner
+            self._compass(width, height)
         else:
           rl.draw_texture_pro(self._canvas.texture, rl.Rectangle(0, 0, side, -side),
                               rl.Rectangle(anchor.x, anchor.y, side * zoom, side * zoom),
-                              rl.Vector2(car_x * zoom, car_y * zoom), -self._rotation, rl.WHITE)
+                              rl.Vector2(car_x * zoom, car_y * zoom), -self._rotation,
+                              rl.Color(*FULLSCREEN_ROADS) if self.fullscreen and not self._raster_drawn else rl.WHITE)
       rl.rl_pop_matrix()
       rl.end_blend_mode()
     finally:
@@ -969,7 +982,7 @@ class MapOverlay:
     if self._software_mask is None:
       y, x = np.ogrid[:height, :width]
       radius = min(width, height) * .09
-      feather = max(10., min(width, height) * .07)
+      feather = 4. if self.fullscreen else max(10., min(width, height) * .07)
       dx = abs(x + .5 - width / 2) - width / 2 + radius
       dy = abs(y + .5 - height / 2) - height / 2 + radius
       distance = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - radius
@@ -1022,7 +1035,7 @@ class MapOverlay:
     size, radius, feather, alpha = self._uniform_values
     size.x, size.y = width, height
     radius[0] = min(width, height) * 0.09
-    feather[0] = max(10.0, min(width, height) * 0.07)
+    feather[0] = 4.0 if self.fullscreen else max(10.0, min(width, height) * 0.07)
     alpha[0] = max(0.0, min(1.0, opacity))
     rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
     rl.begin_shader_mode(shader)
@@ -1044,7 +1057,8 @@ class MapOverlay:
     if self.status == "waiting":
       self._draw_gps_status(rect)
       return
-    self._draw_source_chip(rect)
+    if not self.fullscreen:
+      self._draw_source_chip(rect)
     if self._starting_navigation():
       self._draw_starting_navigation(rect)
       return
@@ -1053,8 +1067,9 @@ class MapOverlay:
       self._draw_road_name(rect)
     if text and self.fonts is not None:
       from openpilot.starpilot.ui.presentation import FontRole
-      measured = self.fonts.measure(text, FontRole.MEDIUM, 26)
-      self.fonts.draw(text, FontRole.MEDIUM, 26, rect.x + (rect.width - measured.width) / 2,
+      size = FULLSCREEN_TEXT if self.fullscreen else 26
+      measured = self.fonts.measure(text, FontRole.MEDIUM, size)
+      self.fonts.draw(text, FontRole.MEDIUM, size, rect.x + (rect.width - measured.width) / 2,
                       rect.y + rect.height * self._anchor + 40, rl.Color(225, 228, 238, round(200 * opacity)))
 
   def _draw_road_name(self, rect: rl.Rectangle) -> None:
@@ -1063,7 +1078,7 @@ class MapOverlay:
     if fonts is None:
       return
     from openpilot.starpilot.ui.presentation import FontRole
-    size = max(18, round(min(rect.width, rect.height) * 0.075))
+    size = FULLSCREEN_TEXT if self.fullscreen else max(18, round(min(rect.width, rect.height) * 0.075))
     limit = rect.width * 0.8 - size
     key = (self._name, size, round(limit))
     if self._name_layout is None or self._name_layout[0] != key:
@@ -1083,6 +1098,8 @@ class MapOverlay:
     """Google's name and data credit along the bottom edge, solid whatever the map's opacity."""
     if self.fonts is None:
       return
+    if self.fullscreen:
+      rect = rl.Rectangle(rect.x + (rect.width - FULLSCREEN_MESSAGE[0]) / 2, rect.y, FULLSCREEN_MESSAGE[0], rect.height - FULLSCREEN_CREDIT)
     from openpilot.starpilot.ui.onroad_google_map import ATTRIBUTION
     from openpilot.starpilot.ui.presentation import FontRole
     scale = max(.7, min(1.0, rect.width / 560, rect.height / 420))
@@ -1119,12 +1136,18 @@ class MapOverlay:
     rl.draw_rectangle_rounded_lines_ex(chip, 1.0, 10, 1.5, rl.Color(150, 140, 200, 255))
     self.fonts.draw(label, FontRole.SEMI_BOLD, size, chip.x + pad_x, chip.y + (height - measured.height) / 2, rl.Color(240, 242, 250, 255))
 
+  def _message_box(self, rect: rl.Rectangle) -> tuple[rl.Rectangle, float]:
+    if not self.fullscreen:
+      return rect, max(.7, min(1.0, rect.width / 560, rect.height / 420))
+    width, bottom, scale = FULLSCREEN_MESSAGE
+    return rl.Rectangle(rect.x + (rect.width - width) / 2, rect.y, width, rect.height - bottom), scale
+
   def _draw_starting_navigation(self, rect: rl.Rectangle) -> None:
     """Shown while navigation is starting; solid whatever the map's opacity so it always reads."""
     if self.fonts is None:
       return
     from openpilot.starpilot.ui.presentation import FontRole
-    scale = max(.7, min(1.0, rect.width / 560, rect.height / 420))
+    rect, scale = self._message_box(rect)
     inset, padding = 20 * scale, 14 * scale
     width = rect.width - 2 * inset
     destination = self._input.destination.strip()
@@ -1158,7 +1181,7 @@ class MapOverlay:
                   f"{data.satellites} satellite{'s' if data.satellites != 1 else ''} locked")
     rows = [('Navigation active', FontRole.SEMI_BOLD, 22)] if data.navigation_active else []
     rows += [('Waiting for GPS', FontRole.MEDIUM, 26), (f'{satellites}  •  {elapsed // 60}:{elapsed % 60:02d}', FontRole.NORMAL, 18)]
-    scale = max(.7, min(1.0, rect.width / 560, rect.height / 420))
+    rect, scale = self._message_box(rect)
     inset, padding = 20 * scale, 14 * scale
     width = rect.width - 2 * inset
     # Keep every line inside even the smallest allowed map widget.
