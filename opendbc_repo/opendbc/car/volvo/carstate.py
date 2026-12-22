@@ -14,6 +14,7 @@ STEERING_PRESSED_THRESHOLD = 2
 FLEXRAY_FRAME_MAX_AGE = 25  # 250 ms without a forwarded FlexRay frame, matching VOLVO_FLEXRAY_BOX_CRUISE_MAX_AGE_US
 RELAYED_MAIN = ('LCA', 'LCA_2', 'LCA_3', 'LCA_4', 'LCA_5')
 RELAYED_PARTY = ('PSCM', 'PSCM_RELATED')
+MAX_WAITING_FRAMES = 3  # of one message. With more, its VOLVO_REPLACED_MSGS timeout in volvo_cma.h has passed
 
 
 def frames_since_last_update(cp: CANParser, name: str) -> list[dict[str, float]]:
@@ -21,6 +22,12 @@ def frames_since_last_update(cp: CANParser, name: str) -> list[dict[str, float]]
   all_values = cp.vl_all[name]
   count = len(all_values[next(iter(values))]) if values else 0
   return [{sig: all_values[sig][i] for sig in values} for i in range(count)]
+
+
+def newest_after_freeze(waiting: list) -> list:
+  """The frames of one message to replace. After a freeze that is only the newest: panda has let the
+  stock ones through again meanwhile, so sending the old ones would repeat them to the car in one burst."""
+  return waiting if len(waiting) <= MAX_WAITING_FRAMES else waiting[-1:]
 
 
 class CarState(CarStateBase):
@@ -149,6 +156,7 @@ class CarState(CarStateBase):
     self.msg_lca_5 = cp_main.vl['LCA_5']
     self.stock_frames = {name: frames_since_last_update(cp_main, name) for name in RELAYED_MAIN}
     self.stock_frames.update({name: frames_since_last_update(cp_party, name) for name in RELAYED_PARTY})
+    self.stock_frames = {name: newest_after_freeze(waiting) for name, waiting in self.stock_frames.items()}
 
     self.pilot_assist_engaged = cp_main.vl['LCA_2']['PILOT_ASSIST_ENGAGED'] == 1
 
